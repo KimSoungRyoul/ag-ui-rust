@@ -249,8 +249,22 @@ async fn join_at_every_event(run: &[Event]) {
     for sent in 1..=run.len() {
         let (before, rest) = run.split_at(sent);
         let progress = progress_after(&history, before);
-        // The fold a server that stores events does: the applier's.
+        // The server's single replay must produce the same snapshots as an
+        // independent client, even in the middle of a chunked item.
         let folded = read(&history, before, false);
+        let mut tracked = RunProgress::with_base(json!({}), history.clone());
+        tracked.replay(before).unwrap();
+        assert_eq!(tracked.state(), Some(folded.state()));
+        assert_eq!(tracked.messages(), Some(folded.messages()));
+        assert_eq!(
+            tracked.prelude().into_events(),
+            progress
+                .prelude()
+                .messages(folded.messages())
+                .state(folded.state().clone())
+                .into_events(),
+            "after {sent} events"
+        );
         let reasoning_is_open = progress
             .open()
             .any(|entity| matches!(entity, OpenEntity::ReasoningMessage { .. }));

@@ -751,17 +751,14 @@ impl Applier {
                 self.state = e.snapshot.clone();
                 Ok(Changed::State)
             }
-            Event::StateDelta(e) => {
-                self.state = patched(self.state.clone(), &e.delta, "state")?;
-                Ok(Changed::State)
-            }
+            Event::StateDelta(e) => Ok(self.prepare_state_delta(&e.delta)?.commit()),
             Event::MessagesSnapshot(e) => {
                 self.merge_snapshot(e.messages.clone());
                 Ok(Changed::MessagesReplaced)
             }
 
             Event::ActivitySnapshot(e) => Ok(self.activity_snapshot(e)),
-            Event::ActivityDelta(e) => self.activity_delta(e),
+            Event::ActivityDelta(e) => Ok(self.prepare_activity_delta(e)?.commit()),
 
             // A span opens no message, so it leaves nothing to draw: a
             // reasoning message is in the conversation from its own start to
@@ -1291,6 +1288,13 @@ impl Applier {
         })
     }
 
+    /// Prepare before advancing the server's ordering and chunk state. A
+    /// rejected delta must leave both that state and the document untouched.
+    pub(crate) fn prepare_state_delta(&mut self, delta: &[PatchOperation]) -> Result<Delta<'_>> {
+        let next = patched(self.state.clone(), delta, "state")?;
+        Ok(Delta::State(&mut self.state, next))
+    }
+
     // ---- activities -----------------------------------------------------
 
     fn activity_snapshot(&mut self, event: &ActivitySnapshotEvent) -> Changed {
@@ -1337,7 +1341,10 @@ impl Applier {
     /// A delta whose target does not exist, or is not an activity, is
     /// skipped: the error says so, nothing is created, and a `Thread` reports
     /// it without failing the run. A patch that does not apply changes nothing.
-    fn activity_delta(&mut self, event: &ActivityDeltaEvent) -> Result<Changed> {
+    pub(crate) fn prepare_activity_delta<'a>(
+        &'a mut self,
+        event: &'a ActivityDeltaEvent,
+    ) -> Result<Delta<'a>> {
         let what = format!("activity {}", event.message_id);
         let index = self.by_id.get(&event.message_id).copied();
         let Some((index, Message::Activity(activity))) =
@@ -1365,15 +1372,12 @@ impl Applier {
                 ),
             });
         };
-        activity.content = object;
-        // The delta's type replaces the message's: a delta may retype the
-        // activity it amends.
-        activity.activity_type = event.activity_type.clone();
-        Ok(Changed::Message(MessageChange {
+        Ok(Delta::Activity {
             index,
-            id: event.message_id.clone(),
-            kind: MessageChangeKind::Activity,
-        }))
+            activity,
+            event,
+            content: object,
+        })
     }
 
     // ---- reasoning ------------------------------------------------------
@@ -1683,8 +1687,7 @@ impl Applier {
             | Event::TextMessageContent(_)
             | Event::TextMessageEnd(_)
             | Event::ToolCallResult(_)
-            | Event::ActivitySnapshot(_)
-            | Event::ActivityDelta(_) => {
+            | Event::ActivitySnapshot(_) => {
                 let Changed::Message(change) = changed else {
                     return;
                 };
@@ -1725,6 +1728,43 @@ impl Applier {
                 }
             }
             _ => {}
+        }
+    }
+}
+
+/// A validated patch, borrowing its target until committed or discarded.
+pub(crate) enum Delta<'a> {
+    State(&'a mut Value, Value),
+    Activity {
+        index: usize,
+        activity: &'a mut ActivityMessage,
+        event: &'a ActivityDeltaEvent,
+        content: JsonObject,
+    },
+}
+
+impl Delta<'_> {
+    pub(crate) fn commit(self) -> Changed {
+        match self {
+            Self::State(state, next) => {
+                *state = next;
+                Changed::State
+            }
+            Self::Activity {
+                index,
+                activity,
+                event,
+                content,
+            } => {
+                activity.content = content;
+                activity.activity_type.clone_from(&event.activity_type);
+                merge_metadata_into(&mut activity.metadata, event.base.metadata.as_ref());
+                Changed::Message(MessageChange {
+                    index,
+                    id: event.message_id.clone(),
+                    kind: MessageChangeKind::Activity,
+                })
+            }
         }
     }
 }

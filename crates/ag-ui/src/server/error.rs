@@ -137,6 +137,9 @@ pub enum Rule {
     MalformedChunk,
     /// `RUN_FINISHED` carried an `interrupt` outcome with no interrupt in it.
     InvalidOutcome,
+    /// The state or activity patch could not be applied to the conversation
+    /// tracked by [`RunProgress::with_base`](crate::server::RunProgress::with_base).
+    InvalidPatch,
 }
 
 impl Rule {
@@ -153,6 +156,7 @@ impl Rule {
             Self::OwnerMismatch => "owner-mismatch",
             Self::MalformedChunk => "malformed-chunk",
             Self::InvalidOutcome => "invalid-outcome",
+            Self::InvalidPatch => "invalid-patch",
         }
     }
 
@@ -171,6 +175,7 @@ impl Rule {
                 "a chunk names the item it opens, and repeats only what opened it"
             }
             Self::InvalidOutcome => "an interrupt outcome names at least one interrupt",
+            Self::InvalidPatch => "a delta must apply to the current state or activity",
         }
     }
 }
