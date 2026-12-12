@@ -24,9 +24,9 @@ ag-ui = { path = "crates/ag-ui", version = "1.0.0" }
 ag-ui-a2ui = { path = "crates/ag-ui-a2ui", version = "1.0.0" }
 
 # ---- runtime: core (must stay minimal) ----
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 # Map ordering is a consumer choice; Cargo unifies it across the dependency graph.
-serde_json = "1.0.151"
+serde_json = "1.0.157"
 
 # ---- runtime: server / client (executor-agnostic) ----
 futures-core = "0.3.34"
