@@ -80,8 +80,8 @@ valid traffic.
 | `verify` | yes | `server`'s ordering state machine. Off, the internal ordering checks compile away. The public `EventVerifier` requires both `server` and `verify`. |
 | `server` | no | Host an agent: the `Agent` trait, typestate emitters, state deltas. Executor-agnostic — no tokio. |
 | `client` | no | Consume a remote agent, transport-agnostic. |
-| `http` | no | Adds the reqwest-backed transport to `client`. What most consumers want; leave it off for wasm. |
-| `axum` | no | Mount a hosted agent on an axum router. Implies `server` and `sse`, and is the one feature that pulls in tokio. |
+| `http` | no | Adds the reqwest and tokio transport to `client` for starting runs and joining conversations. |
+| `axum` | no | Mount a hosted agent on an axum router. Implies `server`, `sse` and tokio. |
 | `protobuf` | no | A documented stub that names the binary media type and encodes nothing. Upstream's 1.0 `events.proto` covers all 31 1.0 event types, but the stock TypeScript client asks for `text/event-stream`; `encode::protobuf` explains. |
 | `schemars` | no | Derives `schemars::JsonSchema` on the public types. |
 | `utoipa` | no | Derives `utoipa::ToSchema` on the public types. |
@@ -127,6 +127,40 @@ local `RunEnd::Aborted`. Tool results now use `ToolContent::Text` or ordered
 `ToolContent::Parts`; use `as_text()` when text is required, or preserve the
 parts when forwarding multimodal results. See the
 [0.5 migration notes](https://github.com/KimSoungRyoul/ag-ui-rust/blob/main/docs/migration-0.5.md).
+
+## Join a conversation from an event log
+
+The following APIs are available in this checkout. A host can decode stored
+request bytes with `RunAgentInput::decode` and inspect a stored event's tag
+and run ids with `EventHeader::decode`. Both work without feature flags.
+
+With `http`, configure a separate GET endpoint to join without starting a run.
+
+```rust,no_run
+# #[cfg(feature = "http")]
+# async fn example() -> Result<(), ag_ui::client::Error> {
+use ag_ui::client::HttpAgent;
+
+let agent = HttpAgent::builder("https://example.com/run")
+    .connect_url("https://example.com/events")
+    .build()?;
+let mut thread = agent.thread("project-7");
+let report = thread.connect()?.collect_report().await;
+if thread.cursor().is_some() && report.diagnostics.iter().any(|d| d.kind == "transport") {
+    let resumed = thread.reconnect()?.collect_report().await;
+    // Inspect resumed.end and resumed.diagnostics.
+#   let _ = resumed;
+}
+# Ok(())
+# }
+```
+
+The host implements the GET endpoint and owns the log. The client sends
+`?threadId=project-7` and expects SSE. With `server`, replay the log from
+`RunProgress::with_base(state, messages)` to build the initial `prelude()`.
+On reconnect, the client also sends `Last-Event-ID`. Replay through that
+position, send `prelude().reopen_only()`, then stream the events after it.
+See the [host contract](https://github.com/KimSoungRyoul/ag-ui-rust/blob/main/docs/protocol-boundary.md#joining-a-stored-stream).
 
 ## Validate events from another runtime
 

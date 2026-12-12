@@ -4,6 +4,19 @@
 //! It does not automatically fetch server history or synchronize other local copies.
 //! Each request borrows the thread until dropped. Requests are dispatched on first poll.
 //!
+//! # Joining a conversation
+//!
+//! [`Thread::connect`] reads a server's current conversation without sending
+//! history or creating a run. Each observed run is live and its
+//! [`RunSummary::requested`] is false. A join can update pending interrupts,
+//! but never confirms a local resume submission.
+//!
+//! [`Thread::reconnect`] asks for the stream after [`Thread::cursor`]. The
+//! server must first re-open the run and its unfinished items at that point,
+//! then send only the missing events. Replaying earlier text would append it
+//! twice. A server using `RunProgress` can send `prelude().reopen_only()`.
+//! Reconnection is explicit. The application controls retries and backoff.
+//!
 //! # Several runs on one stream
 //!
 //! A request asks for one run, and AG-UI 1.0 lets the stream that answers it
@@ -221,6 +234,7 @@ pub struct Thread<T, S = Value> {
     next_run_id: Option<RunId>,
     last_run_end: Option<RunEnd>,
     active_run_id: Option<RunId>,
+    cursor: Option<String>,
     observer: Option<Observer>,
     id_generator: IdGenerator,
     diagnostic_limit: usize,
@@ -261,6 +275,12 @@ impl<T, S> Thread<T, S> {
     /// The remote conversation identifier.
     pub fn thread_id(&self) -> &ThreadId {
         &self.thread_id
+    }
+    /// The last transport position applied to this conversation. Events
+    /// without a cursor leave it unchanged, and an explicit reset clears it.
+    /// Warnings, dropped unknown events and rejected frames never advance it.
+    pub fn cursor(&self) -> Option<&str> {
+        self.cursor.as_deref()
     }
     /// The current assembled conversation, reasoning and activity messages
     /// included. A run sends all of it but the activity messages.
@@ -578,6 +598,7 @@ impl<T, S> ThreadBuilder<T, S> {
             next_run_id: None,
             last_run_end: None,
             active_run_id: None,
+            cursor: None,
             observer: None,
             id_generator: self.id_generator,
             diagnostic_limit: self.diagnostic_limit,

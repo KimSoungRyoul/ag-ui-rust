@@ -151,6 +151,11 @@ impl Verifier {
         }
     }
 
+    /// Recover ownership for a reconnect that carries no message snapshot.
+    pub(crate) fn seed(&mut self, messages: &[crate::Message]) {
+        self.rules.seed(messages);
+    }
+
     /// Checks one event against the rules, and records it.
     ///
     /// # Errors

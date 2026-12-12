@@ -114,6 +114,14 @@ pub struct ThreadSnapshot {
     pub last_run_end: Option<RunEnd>,
     /// A dispatched local run which had not ended when this snapshot was taken.
     pub active_run_id: Option<RunId>,
+    /// The position of the stored conversation in its transport's stream.
+    /// Clear this when moving a snapshot to a different event log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    /// The observed run at this cursor. Re-opening it continues the same
+    /// in-progress tool calls, including ones without an explicit parent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor_run_id: Option<RunId>,
 }
 
 impl ThreadSnapshot {
@@ -136,6 +144,8 @@ impl ThreadSnapshot {
             run_ids: Vec::new(),
             last_run_end: None,
             active_run_id: None,
+            cursor: None,
+            cursor_run_id: None,
         }
     }
 }
@@ -177,6 +187,11 @@ impl<T, S> Thread<T, S> {
             run_ids,
             last_run_end: self.last_run_end.clone(),
             active_run_id: self.active_run_id.clone(),
+            cursor: self.cursor.clone(),
+            cursor_run_id: self
+                .cursor
+                .as_ref()
+                .and_then(|_| self.applier.run_id().cloned()),
         }
     }
 }
@@ -232,6 +247,10 @@ impl<T, S: DeserializeOwned> Thread<T, S> {
             .with_messages(conversation(snapshot.messages, snapshot.reasoning))
             .with_state(snapshot.state);
         applier.restore_auxiliary(snapshot.subagents, snapshot.interrupts.clone());
+        let cursor = snapshot.cursor.filter(|cursor| !cursor.is_empty());
+        if let (Some(_), Some(run_id)) = (&cursor, snapshot.cursor_run_id) {
+            applier.restore_position(snapshot.thread_id.clone(), run_id);
+        }
         let abandoned = snapshot
             .abandoned
             .into_iter()
@@ -258,6 +277,7 @@ impl<T, S: DeserializeOwned> Thread<T, S> {
             next_run_id: None,
             last_run_end: snapshot.last_run_end,
             active_run_id: None,
+            cursor,
             observer: None,
             id_generator: Box::new(random_id),
             diagnostic_limit: 100,

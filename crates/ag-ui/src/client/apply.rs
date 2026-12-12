@@ -837,6 +837,13 @@ impl Applier {
         }
     }
 
+    /// Preserve the run identity of the restored messages. When a reconnect
+    /// re-opens the same run, its parentless calls keep their carriers.
+    pub(crate) fn restore_position(&mut self, thread: ThreadId, run: RunId) {
+        self.thread_id = Some(thread);
+        self.run_id = Some(run);
+    }
+
     /// Restore materialized auxiliary state without reopening streaming parsers.
     pub(crate) fn restore_auxiliary(
         &mut self,

@@ -141,6 +141,11 @@ impl ChunkNormalizer {
         Self::default()
     }
 
+    /// A reconnect prelude omits the messages the reader already holds.
+    pub(crate) fn seed(&mut self, messages: &[crate::Message]) {
+        self.streams.seed(messages);
+    }
+
     /// Whether a chunk stream is currently open: one a chunk opened and
     /// nothing has ended yet.
     pub fn is_open(&self) -> bool {

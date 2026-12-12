@@ -57,6 +57,35 @@ run and thread ids. Forward the original text even when the tag is
 `RUN_STARTED`. The relay needs the stream context to associate it with a run.
 Header inspection skips payload validation. Both APIs work with all features off.
 
+## Joining a stored stream
+
+`Thread::connect()` and `Thread::reconnect()` share the ordinary client
+pipeline, including schema warnings, chunk expansion and ordering checks.
+Neither sends a run input. The application chooses when to reconnect.
+
+The optional HTTP GET endpoint is a host convention. Configure it with
+`connect_url` on the agent or transport builder. It receives the same
+configured headers as the run endpoint. The host must authorize access to
+the conversation and associate each cursor with the correct log.
+
+| Request | Host response |
+| --- | --- |
+| `GET /events?threadId=t` | Full prelude at a consistent log position, then later events |
+| Same GET with `Last-Event-ID: 42` | Re-open the run and its open items as of 42, then send only events after 42 |
+
+For the first request, seed `RunProgress::with_base(state, messages)` at the
+start of the stored run. Replay through the chosen position and send
+`progress.prelude().into_events()`. Give the last event of the prelude the
+cursor for that position. On reconnect, replay through the client's position
+and use `progress.prelude().reopen_only().into_events()`. Reject an unavailable
+cursor so the caller can opt into a fresh snapshot.
+
+Send an SSE `id` on each resumable event. A missing id leaves the last
+position in place and an empty id clears it. Give every incremental update
+its own position to prevent repeated text or patch operations. Cursors from
+both POST and GET responses must identify positions in the same log.
+Persist the thread snapshot and its cursor together.
+
 ## Community contribution
 
 This repository is an independent SDK. The proposal to use it under

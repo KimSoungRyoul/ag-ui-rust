@@ -4,11 +4,12 @@
 //! talks to the outside world, and the only place `async` appears — which is
 //! what lets the rest of the crate run under any executor, or none.
 //!
-//! [`Transport`] is deliberately small: one method that takes a
+//! [`Transport`] has one required method that takes a
 //! [`RunAgentInput`] and hands back the run's stream as the transport has it,
 //! a [`TransportStream`]. That is wire JSON for anything that reads bytes, and
 //! typed events for a source that never had a wire. The client reads either
-//! through the same compatibility boundary. Implementations shipped here:
+//! through the same compatibility boundary. [`Transport::connect`] optionally
+//! joins an existing conversation without dispatching a run.
 //!
 //! - [`sse`] — the `text/event-stream` decoder every HTTP transport needs.
 #![cfg_attr(
@@ -35,16 +36,18 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use crate::{Event, RunAgentInput};
+use crate::{Event, RunAgentInput, ThreadId};
 use futures_core::Stream;
-use futures_util::StreamExt;
+use futures_util::{StreamExt, TryStreamExt};
 use serde_json::Value;
 
 use crate::client::enforce::{self, CheckedStream};
 use crate::client::error::{Error, Result};
 
 pub use replay::ReplayTransport;
-pub use sse::{SseDecoder, SseFrame, decode_events, decode_raw_events};
+pub use sse::{
+    SseDecoder, SseFrame, decode_events, decode_raw_events, decode_raw_events_with_cursors,
+};
 
 #[cfg(feature = "http")]
 pub use http::{HttpTransport, HttpTransportBuilder};
@@ -70,11 +73,19 @@ pub type RawEventStream = Pin<Box<dyn Stream<Item = Result<Value>> + Send>>;
 #[cfg(target_family = "wasm")]
 pub type RawEventStream = Pin<Box<dyn Stream<Item = Result<Value>>>>;
 
-/// The future [`Transport::run`] returns: connecting, before any event arrives.
+/// Events paired with optional opaque resume positions, before enforcement.
+#[cfg(not(target_family = "wasm"))]
+pub type CursorStream<T> = Pin<Box<dyn Stream<Item = Result<(T, Option<String>)>> + Send>>;
+
+/// Events paired with optional opaque resume positions, before enforcement.
+#[cfg(target_family = "wasm")]
+pub type CursorStream<T> = Pin<Box<dyn Stream<Item = Result<(T, Option<String>)>>>>;
+
+/// The future returned by [`Transport::run`] and [`Transport::connect`].
 #[cfg(not(target_family = "wasm"))]
 pub type TransportFuture = Pin<Box<dyn Future<Output = Result<TransportStream>> + Send>>;
 
-/// The future [`Transport::run`] returns: connecting, before any event arrives.
+/// The future returned by [`Transport::run`] and [`Transport::connect`].
 #[cfg(target_family = "wasm")]
 pub type TransportFuture = Pin<Box<dyn Future<Output = Result<TransportStream>>>>;
 
@@ -96,8 +107,8 @@ pub type TransportFuture = Pin<Box<dyn Future<Output = Result<TransportStream>>>
 pub struct TransportStream(Source);
 
 enum Source {
-    Json(RawEventStream),
-    Typed(EventStream),
+    Json(CursorStream<Value>),
+    Typed(CursorStream<Event>),
 }
 
 impl std::fmt::Debug for TransportStream {
@@ -134,12 +145,31 @@ impl TransportStream {
     /// ```
     #[cfg(not(target_family = "wasm"))]
     pub fn json(raw: impl Stream<Item = Result<Value>> + Send + 'static) -> Self {
-        Self(Source::Json(Box::pin(raw)))
+        Self::json_with_cursors(raw.map_ok(|value| (value, None)))
     }
 
     /// Wire JSON, one value per event, with unknown fields left in.
     #[cfg(target_family = "wasm")]
     pub fn json(raw: impl Stream<Item = Result<Value>> + 'static) -> Self {
+        Self::json_with_cursors(raw.map_ok(|value| (value, None)))
+    }
+
+    /// Wire JSON and an optional cursor per event. A non-empty cursor
+    /// identifies the position immediately after that event. `None` leaves
+    /// the position unchanged and an empty string clears it. A thread
+    /// records a cursor only after applying its event.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn json_with_cursors(
+        raw: impl Stream<Item = Result<(Value, Option<String>)>> + Send + 'static,
+    ) -> Self {
+        Self(Source::Json(Box::pin(raw)))
+    }
+
+    /// Wire JSON and an optional cursor per event, as in [`Transport::connect`].
+    #[cfg(target_family = "wasm")]
+    pub fn json_with_cursors(
+        raw: impl Stream<Item = Result<(Value, Option<String>)>> + 'static,
+    ) -> Self {
         Self(Source::Json(Box::pin(raw)))
     }
 
@@ -194,13 +224,29 @@ impl TransportStream {
     /// ```
     #[cfg(not(target_family = "wasm"))]
     pub fn typed(events: impl Stream<Item = Result<Event>> + Send + 'static) -> Self {
-        Self(Source::Typed(Box::pin(events)))
+        Self::typed_with_cursors(events.map_ok(|event| (event, None)))
     }
 
     /// Events that were built as [`Event`] in this process and never
     /// serialized.
     #[cfg(target_family = "wasm")]
     pub fn typed(events: impl Stream<Item = Result<Event>> + 'static) -> Self {
+        Self::typed_with_cursors(events.map_ok(|event| (event, None)))
+    }
+
+    /// [`Self::typed`] with the same cursor semantics as [`Self::json_with_cursors`].
+    #[cfg(not(target_family = "wasm"))]
+    pub fn typed_with_cursors(
+        events: impl Stream<Item = Result<(Event, Option<String>)>> + Send + 'static,
+    ) -> Self {
+        Self(Source::Typed(Box::pin(events)))
+    }
+
+    /// [`Self::typed`] with the same cursor semantics as [`Self::json_with_cursors`].
+    #[cfg(target_family = "wasm")]
+    pub fn typed_with_cursors(
+        events: impl Stream<Item = Result<(Event, Option<String>)>> + 'static,
+    ) -> Self {
         Self(Source::Typed(Box::pin(events)))
     }
 
@@ -211,17 +257,24 @@ impl TransportStream {
     /// what a client makes of the bytes. [`ReplayTransport`] does this.
     #[must_use]
     pub fn enforced(self) -> Self {
-        Self(Source::Json(self.into_json()))
+        Self(Source::Json(self.into_json_with_cursors()))
     }
 
     /// The run as wire JSON, before the boundary: what a proxy or a recorder
     /// forwards. Typed events are serialized.
     pub fn into_json(self) -> RawEventStream {
+        Box::pin(self.into_json_with_cursors().map_ok(|(value, _)| value))
+    }
+
+    /// Like [`Self::into_json`], retaining each event's transport cursor.
+    pub fn into_json_with_cursors(self) -> CursorStream<Value> {
         match self.0 {
             Source::Json(raw) => raw,
             Source::Typed(events) => Box::pin(events.map(|event| {
-                event.and_then(|event| {
-                    serde_json::to_value(event).map_err(|error| Error::Protocol(error.to_string()))
+                event.and_then(|(event, cursor)| {
+                    serde_json::to_value(event)
+                        .map(|value| (value, cursor))
+                        .map_err(|error| Error::Protocol(error.to_string()))
                 })
             })),
         }
@@ -247,10 +300,8 @@ impl TransportStream {
 
 /// Somewhere an agent's events come from.
 ///
-/// One method. A transport does not decode, check or translate anything: it
-/// connects and returns the stream in the form it has it, and the client
-/// applies the compatibility boundary. See [`TransportStream`] for the two
-/// forms.
+/// Only [`Transport::run`] is required. The transport returns a
+/// [`TransportStream`] and the client applies the compatibility boundary.
 ///
 /// # Why the future is `'static`
 ///
@@ -266,11 +317,25 @@ pub trait Transport {
     /// Failing to connect is an error from the future; failing mid-stream is an
     /// error item in the stream.
     fn run(&self, input: RunAgentInput) -> TransportFuture;
+
+    /// Joins the conversation without starting a run. With `after`, send
+    /// the prelude that re-opens items at that position, followed by events
+    /// strictly after it. Without it, send a full prelude including snapshots.
+    /// The cursor is opaque to the client. See [`TransportStream::json_with_cursors`].
+    ///
+    /// Transports that only start runs return [`Error::Unsupported`].
+    fn connect(&self, _thread_id: ThreadId, _after: Option<String>) -> TransportFuture {
+        Box::pin(async { Err(Error::Unsupported("joining a conversation".into())) })
+    }
 }
 
 impl<T: Transport + ?Sized> Transport for &T {
     fn run(&self, input: RunAgentInput) -> TransportFuture {
         (**self).run(input)
+    }
+
+    fn connect(&self, thread_id: ThreadId, after: Option<String>) -> TransportFuture {
+        (**self).connect(thread_id, after)
     }
 }
 
@@ -278,11 +343,19 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
     fn run(&self, input: RunAgentInput) -> TransportFuture {
         (**self).run(input)
     }
+
+    fn connect(&self, thread_id: ThreadId, after: Option<String>) -> TransportFuture {
+        (**self).connect(thread_id, after)
+    }
 }
 
 impl<T: Transport + ?Sized> Transport for Arc<T> {
     fn run(&self, input: RunAgentInput) -> TransportFuture {
         (**self).run(input)
+    }
+
+    fn connect(&self, thread_id: ThreadId, after: Option<String>) -> TransportFuture {
+        (**self).connect(thread_id, after)
     }
 }
 

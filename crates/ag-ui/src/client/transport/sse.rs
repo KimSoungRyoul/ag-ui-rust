@@ -42,7 +42,7 @@ use std::collections::VecDeque;
 
 use crate::Event;
 use futures_core::Stream;
-use futures_util::StreamExt;
+use futures_util::{StreamExt, TryStreamExt};
 use serde_json::Value;
 
 use crate::client::error::{Error, Result};
@@ -65,6 +65,11 @@ pub struct SseFrame {
 }
 
 impl SseFrame {
+    fn into_record(mut self) -> Result<(Value, Option<String>)> {
+        let id = self.id.take();
+        Ok((self.into_raw_value()?, id))
+    }
+
     /// Parses the frame payload as JSON without discarding any unknown fields.
     pub fn into_raw_value(self) -> Result<Value> {
         serde_json::from_str(&self.data).map_err(Error::from)
@@ -322,7 +327,7 @@ impl SseDecoder {
                 self.data.push('\n');
             }
             "event" => self.event = Some(value.to_owned()),
-            "id" => self.id = Some(value.to_owned()),
+            "id" if !value.contains('\0') => self.id = Some(value.to_owned()),
             "retry" => {
                 if let Ok(milliseconds) = value.parse() {
                     self.retry = Some(milliseconds);
@@ -384,6 +389,21 @@ where
     B: AsRef<[u8]>,
     E: std::error::Error + Send + Sync + 'static,
 {
+    decode_raw_events_with_cursors(chunks).map_ok(|(value, _)| value)
+}
+
+/// Decodes SSE like [`decode_raw_events`], retaining the `id` field of
+/// each data frame. Pass this to
+/// [`TransportStream::json_with_cursors`](super::TransportStream::json_with_cursors).
+/// An empty id resets the cursor. An id containing NUL is ignored.
+pub fn decode_raw_events_with_cursors<S, B, E>(
+    chunks: S,
+) -> impl Stream<Item = Result<(Value, Option<String>)>>
+where
+    S: Stream<Item = core::result::Result<B, E>>,
+    B: AsRef<[u8]>,
+    E: std::error::Error + Send + Sync + 'static,
+{
     let state = Decoding {
         chunks: Some(Box::pin(chunks)),
         decoder: SseDecoder::new(),
@@ -403,7 +423,7 @@ where
                     }
                     loop {
                         match state.decoder.next_frame() {
-                            Ok(Some(frame)) => match frame.into_raw_value() {
+                            Ok(Some(frame)) => match frame.into_record() {
                                 Ok(value) => state.ready.push_back(Ok(value)),
                                 Err(error) => {
                                     state.ready.push_back(Err(error));
@@ -429,7 +449,7 @@ where
                     match state.decoder.finish() {
                         Ok(frames) => {
                             for frame in frames {
-                                match frame.into_raw_value() {
+                                match frame.into_record() {
                                     Ok(value) => state.ready.push_back(Ok(value)),
                                     Err(error) => {
                                         state.ready.push_back(Err(error));
@@ -450,7 +470,7 @@ where
 struct Decoding<S> {
     chunks: Option<std::pin::Pin<Box<S>>>,
     decoder: SseDecoder,
-    ready: VecDeque<Result<Value>>,
+    ready: VecDeque<Result<(Value, Option<String>)>>,
 }
 
 #[cfg(test)]

@@ -109,17 +109,17 @@
 //!   `default` rather than implied by `server` so `default-features = false`
 //!   can drop it.
 //! - `client` — the client runtime, transport-agnostic.
-//! - `http` — adds the reqwest-backed transport to `client`. What most
-//!   consumers want; leave it off for wasm or a custom transport.
+//! - `http` — adds the reqwest and tokio transport to `client` for starting
+//!   runs and joining conversations. Leave it off for wasm or a custom transport.
 //! - `axum` — mounts a hosted agent on an axum router. Implies `server` and
-//!   `sse`, and is the one feature that pulls in tokio.
+//!   `sse` and tokio.
 //!
 //! ```toml
 //! [dependencies]
 //! # host an agent behind axum
-//! ag-ui = { version = "0.5", features = ["axum"] }
+//! ag-ui = { version = "1", features = ["axum"] }
 //! # or consume one over HTTP
-//! ag-ui = { version = "0.5", features = ["http"] }
+//! ag-ui = { version = "1", features = ["http"] }
 //! ```
 //!
 //! [AG-UI protocol]: https://github.com/ag-ui-protocol/ag-ui
