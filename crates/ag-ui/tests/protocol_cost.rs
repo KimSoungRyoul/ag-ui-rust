@@ -78,3 +78,16 @@ fn decoding_an_event_allocates_less_than_the_schema_text() {
         );
     }
 }
+
+#[test]
+fn inspecting_a_header_skips_large_payloads() {
+    let payload = "x".repeat(1 << 20);
+    for tag in ["RUN_STARTED", "FUTURE"] {
+        let text = format!(r#"{{"input":{{"body":"{payload}"}},"type":"{tag}","runId":"r"}}"#);
+        let before = ALLOCATED.with(Cell::get);
+        let header = ag_ui::EventHeader::decode(&text).unwrap();
+        let allocated = ALLOCATED.with(Cell::get) - before;
+        assert_eq!(header.run_id.as_deref(), Some("r"));
+        assert!(allocated < 1024, "header allocated {allocated} bytes");
+    }
+}

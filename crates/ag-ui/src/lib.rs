@@ -208,15 +208,16 @@ pub use capabilities::SubAgentInfo;
 pub use context::Context;
 pub use error::{Error, Result};
 pub use event::{
-    ActivityDeltaEvent, ActivitySnapshotEvent, BaseEvent, CustomEvent, Event, EventType,
-    MessagesSnapshotEvent, RawEvent, ReasoningEncryptedValueEvent, ReasoningEncryptedValueSubtype,
-    ReasoningEndEvent, ReasoningMessageChunkEvent, ReasoningMessageContentEvent,
-    ReasoningMessageEndEvent, ReasoningMessageStartEvent, ReasoningRole, ReasoningStartEvent,
-    RunErrorEvent, RunFinishedEvent, RunStartedEvent, StateDeltaEvent, StateSnapshotEvent,
-    StepFinishedEvent, StepStartedEvent, SubagentErrorEvent, SubagentFinishedEvent,
-    SubagentOutcome, SubagentStartedEvent, TextMessageChunkEvent, TextMessageContentEvent,
-    TextMessageEndEvent, TextMessageRole, TextMessageStartEvent, ToolCallArgsEvent,
-    ToolCallChunkEvent, ToolCallEndEvent, ToolCallResultEvent, ToolCallStartEvent, ToolResultRole,
+    ActivityDeltaEvent, ActivitySnapshotEvent, BaseEvent, CustomEvent, Event, EventHeader,
+    EventKind, EventType, MessagesSnapshotEvent, RawEvent, ReasoningEncryptedValueEvent,
+    ReasoningEncryptedValueSubtype, ReasoningEndEvent, ReasoningMessageChunkEvent,
+    ReasoningMessageContentEvent, ReasoningMessageEndEvent, ReasoningMessageStartEvent,
+    ReasoningRole, ReasoningStartEvent, RunErrorEvent, RunFinishedEvent, RunStartedEvent,
+    StateDeltaEvent, StateSnapshotEvent, StepFinishedEvent, StepStartedEvent, SubagentErrorEvent,
+    SubagentFinishedEvent, SubagentOutcome, SubagentStartedEvent, TextMessageChunkEvent,
+    TextMessageContentEvent, TextMessageEndEvent, TextMessageRole, TextMessageStartEvent,
+    ToolCallArgsEvent, ToolCallChunkEvent, ToolCallEndEvent, ToolCallResultEvent,
+    ToolCallStartEvent, ToolResultRole,
 };
 // Still part of the protocol, so still re-exported; downstream users get the
 // deprecation warning at their use site, not here.

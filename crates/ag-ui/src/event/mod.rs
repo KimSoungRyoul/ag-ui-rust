@@ -28,6 +28,7 @@
 
 pub mod activity;
 pub mod factories;
+mod header;
 pub mod lifecycle;
 pub mod reasoning;
 pub mod special;
@@ -47,6 +48,7 @@ use crate::error::{Error, Result};
 use crate::ids::SubagentRunId;
 
 pub use activity::{ActivityDeltaEvent, ActivitySnapshotEvent};
+pub use header::{EventHeader, EventKind};
 pub use lifecycle::{
     RunErrorEvent, RunFinishedEvent, RunStartedEvent, StepFinishedEvent, StepStartedEvent,
 };
@@ -174,16 +176,20 @@ macro_rules! define_events {
                     $(Self::$variant => $tag,)*
                 }
             }
+
+            fn from_tag(tag: &str) -> Option<Self> {
+                match tag {
+                    $($tag => Some(Self::$variant),)*
+                    _ => None,
+                }
+            }
         }
 
         impl FromStr for EventType {
             type Err = Error;
 
             fn from_str(s: &str) -> Result<Self> {
-                match s {
-                    $($tag => Ok(Self::$variant),)*
-                    other => Err(Error::UnknownEventType(other.to_owned())),
-                }
+                Self::from_tag(s).ok_or_else(|| Error::UnknownEventType(s.to_owned()))
             }
         }
 

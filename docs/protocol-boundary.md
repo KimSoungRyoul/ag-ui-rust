@@ -45,6 +45,18 @@ choices are documented and compared explicitly in the interoperability suite.
 The verifier is a generic SDK API, not another set of wire event declarations.
 It deliberately exposes no application-specific primary-stream or admission API.
 
+## Reading stored requests and events
+
+Use `RunAgentInput::decode(body)` for request bytes from a queue or a custom
+handler. It returns the same input and warnings as the hosted axum decoder.
+The host controls how many bytes to accept.
+
+For a relay, `EventHeader::decode(text)` reads the top-level tag and optional
+run and thread ids. Forward the original text even when the tag is
+`EventKind::Unknown`. A 1.0 `RUN_ERROR` has no ids and can also precede any
+`RUN_STARTED`. The relay needs the stream context to associate it with a run.
+Header inspection skips payload validation. Both APIs work with all features off.
+
 ## Community contribution
 
 This repository is an independent SDK. The proposal to use it under
