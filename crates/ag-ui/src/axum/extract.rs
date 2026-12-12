@@ -108,8 +108,7 @@ where
 /// known fields are rejected against the same schema used by client streams.
 /// What was removed is discarded; [`decode_with_warnings`] returns it.
 ///
-/// The transport-free half of the extractor, for tests and for callers that
-/// already hold the body.
+/// [`RunAgentInput::decode`] also works without the `axum` feature.
 ///
 /// ```
 /// # use ag_ui::axum::extract::decode;
@@ -145,11 +144,14 @@ pub fn decode_with_warnings(body: &[u8]) -> Result<(RunAgentInput, Vec<String>)>
     if body.iter().all(u8::is_ascii_whitespace) {
         return Err(Error::EmptyBody);
     }
-    let value = serde_json::from_slice(body)?;
-    let mut warnings = Vec::new();
-    let value = crate::protocol::input(value, &mut warnings)
-        .map_err(<serde_json::Error as serde::de::Error>::custom)?;
-    Ok((serde_json::from_value(value)?, warnings))
+    RunAgentInput::decode(body).map_err(|error| {
+        use serde::de::Error as _;
+        Error::Decode(match error {
+            crate::Error::Json(error) => error,
+            crate::Error::Protocol(message) => serde_json::Error::custom(message),
+            other => serde_json::Error::custom(other),
+        })
+    })
 }
 
 /// Refuses a body that does not say it is JSON.

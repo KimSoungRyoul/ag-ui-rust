@@ -160,7 +160,6 @@ pub mod tool;
 
 mod serde_util;
 
-#[cfg(any(feature = "client", feature = "axum"))]
 mod protocol;
 
 // The protocol rules both runtimes enforce, each in one place: the order

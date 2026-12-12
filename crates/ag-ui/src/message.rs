@@ -196,7 +196,6 @@ impl BinaryInputContent {
     /// else its URL, under the modality its MIME type names, the file name
     /// kept as `metadata.filename`. `None` when it carries only an `id`,
     /// which no 1.0 source can express.
-    #[cfg(any(feature = "client", feature = "axum"))]
     fn upgraded(&self) -> Option<InputContent> {
         let mime_type = self.mime_type.clone();
         let filled = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
@@ -288,7 +287,6 @@ pub(crate) fn upgrade_legacy_event_content(
     upgrade_wire_messages(messages, at, warnings);
 }
 
-#[cfg(any(feature = "client", feature = "axum"))]
 pub(crate) fn upgrade_wire_messages(
     messages: Option<&mut Value>,
     at: &str,
@@ -313,7 +311,6 @@ pub(crate) fn upgrade_wire_messages(
 
 /// One content list on the wire. A part that is not a well-formed legacy
 /// part is left for enforcement to judge.
-#[cfg(any(feature = "client", feature = "axum"))]
 fn upgrade_wire_parts(content: Option<&mut Value>, at: &str, warnings: &mut Vec<String>) {
     let Some(parts) = content.and_then(Value::as_array_mut) else {
         return;
@@ -359,7 +356,6 @@ fn upgrade_wire_parts(content: Option<&mut Value>, at: &str, warnings: &mut Vec<
 
 /// Whether `part` is the media part `media` was converted to, file name
 /// included when the legacy part had one.
-#[cfg(any(feature = "client", feature = "axum"))]
 fn mirrors(part: &InputContent, media: &InputContent, legacy: &BinaryInputContent) -> bool {
     let (part, media) = match (part, media) {
         (InputContent::Image(part), InputContent::Image(media))

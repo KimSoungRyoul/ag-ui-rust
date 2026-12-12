@@ -65,6 +65,35 @@ pub struct RunAgentInput {
 }
 
 impl RunAgentInput {
+    /// Decodes a JSON request using the same compatibility rules as the axum
+    /// extractor. No feature flags are required.
+    ///
+    /// Registered optional nulls count as omitted, retired binary parts are
+    /// upgraded, and unknown additions are removed. Warnings describe these
+    /// changes. The caller controls the body size limit and warning handling.
+    /// Direct serde deserialization skips this compatibility step.
+    ///
+    /// # Errors
+    ///
+    /// Invalid JSON or a failed typed conversion returns [`crate::Error::Json`].
+    /// Malformed known fields return [`crate::Error::Protocol`] with a field path.
+    ///
+    /// ```
+    /// # use ag_ui::RunAgentInput;
+    /// let (input, warnings) = RunAgentInput::decode(
+    ///     br#"{"threadId":"t","runId":"r","messages":[],"newField":1}"#,
+    /// )?;
+    /// assert_eq!(input.thread_id, "t");
+    /// assert_eq!(warnings, ["unrecognised property at /newField"]);
+    /// # Ok::<(), ag_ui::Error>(())
+    /// ```
+    pub fn decode(body: &[u8]) -> crate::Result<(Self, Vec<String>)> {
+        let value = serde_json::from_slice(body)?;
+        let mut warnings = Vec::new();
+        let value = crate::protocol::input(value, &mut warnings).map_err(crate::Error::Protocol)?;
+        Ok((serde_json::from_value(value)?, warnings))
+    }
+
     /// Builds an input with only the two required identifiers set.
     pub fn new(thread_id: impl Into<ThreadId>, run_id: impl Into<RunId>) -> Self {
         Self {
