@@ -90,8 +90,8 @@
 //!
 //! Every restated event carries what the event it stands for carried: the
 //! `subagentRunId`, the timestamp, and the metadata of the start merged with
-//! that of the content events since, as a client merges them. `rawEvent` is
-//! left out.
+//! that of the content events since. A message snapshot resets that metadata
+//! along with the content. `rawEvent` is left out.
 //!
 //! # The prelude or the stored events, never both
 //!
@@ -194,17 +194,17 @@
 //!   list when clients come back holding some. A list folded with
 //!   [`RunProgress::with_base`] has them.
 //! - **An entity a snapshot dropped, with no snapshot to drop it again.**
-//!   Without a message snapshot, as with [`Prelude::reopen_only`], it is
-//!   restated by its start alone, and a client holds it again from there,
-//!   with what the run sends next.
+//!   Replaying its start alone creates it again. In this case
+//!   [`RunProgress::can_reopen_only`] returns false. Use a full prelude
+//!   with the current messages so that the snapshot removes it again.
 //!
 //! # A client that holds the run up to a point
 //!
 //! [`Prelude::reopen_only`] is for a client whose position in the stream is
 //! known, such as one that reconnects naming the last event it received.
-//! Replay the stored events up to that point into a `RunProgress` and it
-//! gives each start alone, with no snapshot: the client holds what is open
-//! exactly as it stood there, and is sent the events it missed next.
+//! Replay the stored events through that point. Check
+//! [`RunProgress::can_reopen_only`] before omitting the snapshots. Then
+//! send the events the client missed.
 //!
 //! # What is not restated
 //!
@@ -276,9 +276,9 @@ pub struct RunProgress {
 
 /// Something a run has opened and not closed.
 ///
-/// `start` is the event that opened it, without its `rawEvent`, and with the
-/// metadata of the content events since merged into its own: what a client
-/// that read them holds on the entity.
+/// `start` re-opens the item without its `rawEvent`. It includes accumulated
+/// metadata since the last snapshot that replaced the item. A tool call
+/// follows the assistant message that carries it in that snapshot.
 ///
 /// Where there is a `chunked` flag, it says the entity was opened by a
 /// `*_CHUNK` event. Its `start` is then the start that chunk stood for, and
@@ -402,8 +402,8 @@ impl RunProgress {
     ///
     /// This also [seeds](Self::seed) the ordering check. Replay the events
     /// after the checkpoint once, in wire order. [`Self::prelude`] includes
-    /// the resulting snapshots by default. [`Prelude::reopen_only`] omits
-    /// them for a client that already has this prefix.
+    /// the resulting snapshots by default. [`Self::can_reopen_only`] says
+    /// when a returning client can skip them.
     pub fn with_base(state: impl Into<Value>, messages: impl Into<Vec<Message>>) -> Self {
         let messages = messages.into();
         let mut progress = Self::new();
@@ -518,6 +518,16 @@ impl RunProgress {
     /// ```
     pub fn open(&self) -> impl Iterator<Item = &OpenEntity> {
         self.open.iter().map(|slot| &slot.entity)
+    }
+
+    /// Whether a reader at this position can safely use [`Prelude::reopen_only`].
+    ///
+    /// A snapshot can remove a message or tool call while it is still open.
+    /// Its start alone would recreate it on reconnect. In that case send
+    /// the full prelude with the current messages, supplied automatically by
+    /// [`Self::with_base`] or explicitly through [`Prelude::messages`].
+    pub fn can_reopen_only(&self) -> bool {
+        !self.open.iter().any(|slot| slot.dropped)
     }
 
     /// Starts the prelude for a client that joins the run where it now is.
@@ -774,16 +784,21 @@ impl RunProgress {
     /// entity no more and drops what it sends next: AG-UI 1.0
     /// (`basic/patterns/snapshots`), "a snapshot is not a merge". A
     /// reasoning message stays as it was through a snapshot that carries no
-    /// reasoning at all.
+    /// reasoning at all. Clear the accumulated metadata too, or the re-opened
+    /// start would write old keys over the snapshot.
     fn restated_by(&mut self, snapshot: &[Message]) {
         let carries = |id: &MessageId| snapshot.iter().any(|message| message.id() == id);
-        let carries_call = |id: &ToolCallId| {
-            snapshot.iter().any(|message| match message {
-                Message::Assistant(assistant) => {
-                    let mut calls = assistant.tool_calls.iter().flatten();
-                    calls.any(|call| &call.id == id)
-                }
-                _ => false,
+        let find_call = |id: &ToolCallId| {
+            snapshot.iter().rev().find_map(|message| {
+                let Message::Assistant(assistant) = message else {
+                    return None;
+                };
+                let call = assistant
+                    .tool_calls
+                    .as_ref()?
+                    .iter()
+                    .find(|call| &call.id == id)?;
+                Some((assistant, call))
             })
         };
         let declares_reasoning = snapshot
@@ -793,11 +808,21 @@ impl RunProgress {
             let carried = match &mut slot.entity {
                 OpenEntity::Message { start, content, .. } => {
                     content.clear();
+                    start.base.metadata = None;
                     carries(&start.message_id)
                 }
                 OpenEntity::ToolCall { start, args, .. } => {
                     args.clear();
-                    carries_call(&start.tool_call_id)
+                    start.base.metadata = None;
+                    // Re-opening on the old parent would create a second
+                    // call and split subsequent arguments across both.
+                    if let Some((parent, call)) = find_call(&start.tool_call_id) {
+                        start.parent_message_id = Some(parent.id.clone());
+                        start.tool_call_name.clone_from(&call.function.name);
+                        true
+                    } else {
+                        false
+                    }
                 }
                 OpenEntity::ReasoningMessage { start, content, .. } => {
                     let carried = carries(&start.message_id);
@@ -805,6 +830,7 @@ impl RunProgress {
                         continue;
                     }
                     content.clear();
+                    start.base.metadata = None;
                     carried
                 }
                 OpenEntity::ReasoningBlock { .. }
@@ -1148,10 +1174,8 @@ impl Prelude<'_> {
 
     /// Re-opens what is open without restating it, and sends no snapshot.
     ///
-    /// For a client known to hold each open entity exactly as it stands at
-    /// this point of the run: see [the module
-    /// docs](self#a-client-that-holds-the-run-up-to-a-point). A snapshot
-    /// would replace what that client holds, so this drops any supplied
+    /// Use this for a [client at this position](self#a-client-that-holds-the-run-up-to-a-point)
+    /// when [`RunProgress::can_reopen_only`] is true. It drops any supplied
     /// [messages](Self::messages) and [state](Self::state). Calling
     /// `messages` afterwards goes back to restating.
     pub fn reopen_only(mut self) -> Self {

@@ -60,7 +60,9 @@ async fn join(State(log): State<Arc<Log>>, uri: Uri, headers: HeaderMap) -> impl
     let resumed = headers.get("last-event-id");
     if let Some(id) = resumed {
         assert_eq!(id.to_str().unwrap().parse::<usize>().unwrap(), CUT);
-        prelude = prelude.reopen_only();
+        if progress.can_reopen_only() {
+            prelude = prelude.reopen_only();
+        }
     }
     let mut body = String::new();
     let events = prelude.into_events();

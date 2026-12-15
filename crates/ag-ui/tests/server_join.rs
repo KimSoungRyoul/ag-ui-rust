@@ -690,6 +690,12 @@ fn a_tool_call_a_snapshot_dropped_while_open_is_dropped_on_the_joiner_too() {
     for at in 7..run.len() {
         let (sent, rest) = run.split_at(at);
         let progress = progress_after(&[], sent);
+        assert_eq!(
+            progress.can_reopen_only(),
+            sent.iter()
+                .any(|event| matches!(event, Event::ToolCallEnd(_))),
+            "after {at} events"
+        );
         let folded = read(&[], sent, false);
         let prelude = progress.prelude().messages(folded.messages()).into_events();
         let joined = read(&[], &[prelude.as_slice(), rest].concat(), true);
@@ -959,4 +965,48 @@ fn nothing_is_sent_that_was_not_asked_for() {
     );
     assert_eq!(asked[1], Event::state_snapshot(json!({ "step": 3 })));
     assert_eq!(asked[2..], bare[1..]);
+}
+
+#[test]
+fn a_join_keeps_the_metadata_and_tool_carrier_chosen_by_a_snapshot() {
+    let stale = json!({"trace":"old", "gone":true})
+        .as_object()
+        .unwrap()
+        .clone();
+    let current = json!({"trace":"new"}).as_object().unwrap().clone();
+    let mut message = Message::assistant("a", "new text");
+    *message.metadata_mut() = Some(current);
+    let moved = assistant("b", "new parent", vec![ToolCall::new("c", "lookup", "{")]);
+    let reasoning = Message::Reasoning(ReasoningMessage {
+        id: "thought".into(),
+        content: "new thought".into(),
+        ..Default::default()
+    });
+    let prefix = [
+        Event::run_started(THREAD, RUN),
+        Event::text_message_start("a", TextMessageRole::Assistant).with_metadata(stale.clone()),
+        call("c", "search", "a").with_metadata(stale.clone()),
+        Event::reasoning_message_start("thought").with_metadata(stale),
+        Event::messages_snapshot([message, moved, reasoning]),
+        Event::text_message_content("a", "!"),
+        Event::tool_call_args("c", "}"),
+        Event::reasoning_message_content("thought", "."),
+    ];
+    let mut progress = RunProgress::with_base(json!({}), []);
+    progress.replay(&prefix).unwrap();
+    let held = read(&[], &prefix, false);
+    assert!(progress.can_reopen_only());
+    assert_eq!(progress.messages(), Some(held.messages()));
+    let full = read(&[], &progress.prelude().into_events(), false);
+    assert_eq!(full.messages(), held.messages());
+    let reopen = progress.prelude().reopen_only().into_events();
+    assert!(
+        reopen
+            .iter()
+            .any(|e| matches!(e, Event::ToolCallStart(start)
+        if start.parent_message_id.as_deref() == Some("b") && start.tool_call_name == "lookup"))
+    );
+    let mut resumed = held.clone();
+    read_into(&mut resumed, &reopen, false);
+    assert_eq!(resumed.messages(), held.messages());
 }

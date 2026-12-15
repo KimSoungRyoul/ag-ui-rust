@@ -159,7 +159,9 @@ The host implements the GET endpoint and owns the log. The client sends
 `?threadId=project-7` and expects SSE. With `server`, replay the log from
 `RunProgress::with_base(state, messages)` to build the initial `prelude()`.
 On reconnect, the client also sends `Last-Event-ID`. Replay through that
-position, send `prelude().reopen_only()`, then stream the events after it.
+position. Send `prelude().reopen_only()` if `can_reopen_only()` is true,
+or the full prelude if a snapshot removed an open item. Then stream the
+events after that position.
 See the [host contract](https://github.com/KimSoungRyoul/ag-ui-rust/blob/main/docs/protocol-boundary.md#joining-a-stored-stream).
 
 ## Validate events from another runtime

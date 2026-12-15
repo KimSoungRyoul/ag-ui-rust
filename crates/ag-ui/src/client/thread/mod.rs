@@ -14,7 +14,8 @@
 //! [`Thread::reconnect`] asks for the stream after [`Thread::cursor`]. The
 //! server must first re-open the run and its unfinished items at that point,
 //! then send only the missing events. Replaying earlier text would append it
-//! twice. A server using `RunProgress` can send `prelude().reopen_only()`.
+//! twice. A server using `RunProgress` can send `prelude().reopen_only()`
+//! when `can_reopen_only()` is true. Otherwise it sends a full prelude.
 //! Reconnection is explicit. The application controls retries and backoff.
 //!
 //! # Several runs on one stream

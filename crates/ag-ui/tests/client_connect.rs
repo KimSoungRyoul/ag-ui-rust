@@ -310,6 +310,7 @@ async fn resuming_a_saved_prefix_matches_an_uninterrupted_reader_at_every_cut() 
         let (prefix, suffix) = events.split_at(cut);
         let mut progress = RunProgress::with_base(json!({}), []);
         progress.replay(prefix).unwrap();
+        assert!(progress.can_reopen_only());
         let mut tail = progress.prelude().reopen_only().into_events();
         tail.extend_from_slice(suffix);
         let log = Log::new([
@@ -396,4 +397,40 @@ async fn a_translated_frame_is_acknowledged_only_after_its_last_event() {
     run.abort();
     assert_eq!(run.collect_report().await.end, RunEnd::Aborted);
     assert_eq!(thread.cursor(), Some("text"));
+}
+
+#[cfg(feature = "server")]
+#[tokio::test]
+async fn resuming_after_a_snapshot_dropped_an_open_item_does_not_restore_it() {
+    let prefix = [
+        Event::run_started("t", "r"),
+        Event::text_message_start("a", TextMessageRole::Assistant),
+        Event::text_message_content("a", "removed"),
+        Event::messages_snapshot([Message::user("u", "keep")]),
+    ];
+    let suffix = [
+        Event::text_message_content("a", "tail"),
+        Event::text_message_end("a"),
+        Event::run_finished_success("t", "r"),
+    ];
+    let mut progress = ag_ui::server::RunProgress::with_base(json!({}), []);
+    progress.replay(&prefix).unwrap();
+    assert!(!progress.can_reopen_only());
+    let mut tail = progress.prelude().into_events();
+    progress.replay(&suffix).unwrap();
+    assert!(progress.can_reopen_only());
+    tail.extend(suffix.clone());
+    let log = Log::new([
+        located(prefix.clone().into_iter().zip(["1", "2", "3", "4"])),
+        typed(tail).enforced(),
+    ]);
+    let mut thread = Thread::new(log, "t");
+    thread.connect().unwrap().collect_report().await;
+    assert_eq!(thread.cursor(), Some("4"));
+    let report = thread.reconnect().unwrap().collect_report().await;
+    assert_eq!(report.end, RunEnd::Success { result: None });
+    let mut full = Thread::new(Log::new([typed(prefix.into_iter().chain(suffix))]), "t");
+    full.connect().unwrap().collect_report().await;
+    assert_eq!(thread.messages(), [Message::user("u", "keep")]);
+    assert_eq!(thread.messages(), full.messages());
 }

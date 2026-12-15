@@ -77,8 +77,11 @@ For the first request, seed `RunProgress::with_base(state, messages)` at the
 start of the stored run. Replay through the chosen position and send
 `progress.prelude().into_events()`. Give the last event of the prelude the
 cursor for that position. On reconnect, replay through the client's position
-and use `progress.prelude().reopen_only().into_events()`. Reject an unavailable
-cursor so the caller can opt into a fresh snapshot.
+and check `progress.can_reopen_only()`. When true, send
+`progress.prelude().reopen_only().into_events()`. Otherwise send the full
+prelude at that position. Its message snapshot keeps a removed item from
+reappearing when its start is replayed. Reject an unavailable cursor so
+the caller can opt into a fresh snapshot.
 
 Send an SSE `id` on each resumable event. A missing id leaves the last
 position in place and an empty id clears it. Give every incremental update
