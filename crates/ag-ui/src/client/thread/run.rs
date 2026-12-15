@@ -15,7 +15,7 @@ use crate::client::{
         SubagentChangeKind,
     },
     chunks::ChunkNormalizer,
-    enforce::{Checked, CheckedStream, REMEMBERED},
+    enforce::{Checked, CheckedStream, REMEMBERED, with_cursor},
     error::{Error, Result},
     transport::Transport,
     verify::{Verifier, nested_run_started},
@@ -224,7 +224,8 @@ pub struct RunSummary {
     /// the stream and that no run followed, which is that run failing before
     /// it began. At most one run of a stream is the requested one: a failure
     /// that opened the stream and that a run followed is history, like a
-    /// replayed run.
+    /// replayed run. Always false for a stream opened by [`Thread::connect`]
+    /// or [`Thread::reconnect`].
     pub requested: bool,
 }
 
@@ -307,6 +308,41 @@ impl<T, S> Thread<T, S> {
 }
 
 impl<T: Transport, S> Thread<T, S> {
+    /// Joins the conversation from a full server prelude without starting
+    /// a run. No message, run id or resume answer is sent. The transport
+    /// is called on first poll, even when the thread has pending decisions.
+    ///
+    /// # Errors
+    ///
+    /// An empty thread id is refused locally. A transport without join
+    /// support reports [`Error::Unsupported`] on the stream.
+    pub fn connect(&mut self) -> Result<RunStream<'_, T, S>> {
+        self.join(None)
+    }
+
+    /// Rejoins after the last [applied cursor](Self::cursor). The server
+    /// re-opens items at that position before sending the missing events.
+    /// No new run is dispatched and no resume submission is confirmed.
+    ///
+    /// # Errors
+    ///
+    /// Without a cursor this returns [`Error::Request`]. Use [`Self::connect`]
+    /// to request a fresh conversation snapshot instead.
+    pub fn reconnect(&mut self) -> Result<RunStream<'_, T, S>> {
+        let cursor = self
+            .cursor
+            .clone()
+            .ok_or_else(|| Error::Request("no stream cursor to reconnect from".into()))?;
+        self.join(Some(cursor))
+    }
+
+    fn join(&mut self, after: Option<String>) -> Result<RunStream<'_, T, S>> {
+        if self.thread_id.is_empty() {
+            return Err(Error::Request("thread ID must not be empty".into()));
+        }
+        Ok(self.stream(None, after))
+    }
+
     pub(super) fn start(
         &mut self,
         message: Option<Message>,
@@ -316,11 +352,6 @@ impl<T: Transport, S> Thread<T, S> {
             Some(id) => id.clone(),
             None => RunId::new(self.fresh_id(true)?),
         };
-        let initial_ids = self
-            .messages()
-            .iter()
-            .map(|message| message.id().clone())
-            .collect();
         // Activity messages describe local renderer state. Like the reference
         // client, retain them in the thread but omit them from agent requests.
         // Nothing else is left out: a reasoning message goes back as it
@@ -344,15 +375,34 @@ impl<T: Transport, S> Thread<T, S> {
             forwarded_props: self.forwarded_props.clone(),
             resume,
         };
-        let verifier = self.verify.then(Verifier::new);
-        let request_run_id = input.run_id.clone();
-        Ok(RunStream {
+        Ok(self.stream(Some((input, message)), None))
+    }
+
+    fn stream(
+        &mut self,
+        prepared: Option<(RunAgentInput, Option<Message>)>,
+        after: Option<String>,
+    ) -> RunStream<'_, T, S> {
+        let initial_ids = self.messages().iter().map(|m| m.id().clone()).collect();
+        let mut verifier = self.verify.then(Verifier::new);
+        let mut normalizer = ChunkNormalizer::new();
+        if after.is_some() {
+            normalizer.seed(self.messages());
+            if let Some(verifier) = &mut verifier {
+                verifier.seed(self.messages());
+            }
+        }
+        let request_run_id = prepared.as_ref().map(|(input, _)| input.run_id.clone());
+        RunStream {
+            live: request_run_id.is_none(),
             request_run_id,
             thread: self,
-            prepared: Some((input, message)),
+            prepared,
+            reset_cursor: after.is_none(),
+            after,
             validated: false,
             events: None,
-            normalizer: ChunkNormalizer::new(),
+            normalizer,
             verifier,
             expanded: Vec::new(),
             ready: VecDeque::new(),
@@ -364,13 +414,12 @@ impl<T: Transport, S> Thread<T, S> {
             runs: Vec::new(),
             opened: false,
             leading: None,
-            live: false,
             outcome: None,
             diagnostics: Vec::new(),
             diagnostics_omitted: 0,
             initial_ids,
             shared_ids: HashSet::new(),
-        })
+        }
     }
 }
 
@@ -454,6 +503,11 @@ impl AbortHandle {
 pub struct RunStream<'a, T, S = Value> {
     thread: &'a mut Thread<T, S>,
     prepared: Option<(RunAgentInput, Option<Message>)>,
+    /// A reconnect passes this position to the transport on first poll.
+    after: Option<String>,
+    /// A fresh run or join starts its own cursor history once it actually
+    /// delivers something. A failed connection preserves the old position.
+    reset_cursor: bool,
     /// Local validation can yield warnings before a transport is even called.
     validated: bool,
     events: Option<CheckedStream>,
@@ -475,15 +529,16 @@ pub struct RunStream<'a, T, S = Value> {
     /// follows it: with nothing after it, it is the requested run failing
     /// before it began; with a run after it, it is history.
     leading: Option<RunEnd>,
-    /// Whether the requested run has started. A run from then on is live:
-    /// its end says where the conversation stands.
+    /// All joined runs are live. On a run request this starts with the
+    /// requested run. The end of a live run updates the conversation.
     live: bool,
     /// How the last live run ended.
     outcome: Option<RunEnd>,
     diagnostics: Vec<RunDiagnostic>,
     diagnostics_omitted: usize,
     initial_ids: HashSet<MessageId>,
-    request_run_id: RunId,
+    /// None for a join, which never manufactures a request id.
+    request_run_id: Option<RunId>,
     /// The ids a start of one kind, text or reasoning, has found held by a
     /// message of the other kind on this stream, up to [`REMEMBERED`].
     shared_ids: HashSet<MessageId>,
@@ -560,7 +615,7 @@ impl<T, S> RunStream<'_, T, S> {
         self.thread.applier.reset_streams();
         // The requested run settles a resume submission one way or the
         // other. On a stream without it, nothing did.
-        if self.dispatched && self.outcome.is_none() {
+        if self.dispatched && self.request_run_id.is_some() && self.outcome.is_none() {
             self.thread.unconfirm();
         }
         let end = self.outcome.take().unwrap_or(stopped);
@@ -651,13 +706,14 @@ impl<T, S> RunStream<'_, T, S> {
                 });
             return self.fail(error);
         }
-        match self.outcome.clone() {
-            Some(end) => self.terminate(end),
+        match (self.outcome.clone(), &self.request_run_id) {
+            (Some(end), _) => self.terminate(end),
             // Every run on the stream was a replayed one.
-            None => self.fail(Error::protocol(format!(
+            (None, Some(id)) => self.fail(Error::protocol(format!(
                 "the stream ended without the requested run: no RUN_STARTED carried run ID {:?}",
-                self.request_run_id.as_str()
+                id.as_str()
             ))),
+            (None, None) => self.fail(Error::protocol("the joined stream ended without a run")),
         }
     }
     /// Whether the run being read reported `RUN_FINISHED`, and waits for the
@@ -695,6 +751,11 @@ impl<T, S> RunStream<'_, T, S> {
     /// before it.
     fn settle_leading(&mut self, place: Place) {
         if let Some(end) = self.leading.take() {
+            let place = if self.request_run_id.is_none() {
+                Place::Later
+            } else {
+                place
+            };
             self.live |= place == Place::Requested;
             self.settle(None, place, &HashSet::new(), end);
         }
@@ -828,7 +889,7 @@ impl<T: Transport, S: DeserializeOwned + Clone + Unpin> RunStream<'_, T, S> {
 }
 
 impl<T, S: DeserializeOwned + Clone> RunStream<'_, T, S> {
-    fn ingest(&mut self, event: Event) {
+    fn ingest(&mut self, event: Event, cursor: Option<String>) {
         if let Some(observer) = &mut self.thread.observer {
             observer(&event);
         }
@@ -837,15 +898,15 @@ impl<T, S: DeserializeOwned + Clone> RunStream<'_, T, S> {
             // closed on its behalf, and nothing of it is left for the next
             // run to close.
             self.normalizer.abandon();
-            self.handle(event);
+            self.handle(event, cursor);
             return;
         }
         let mut expanded = std::mem::take(&mut self.expanded);
         expanded.clear();
         let result = self.normalizer.normalize(event, &mut expanded);
-        for event in expanded.drain(..) {
+        for (event, cursor) in with_cursor(expanded.drain(..), cursor) {
             if !self.done {
-                self.handle(event);
+                self.handle(event, cursor);
             }
         }
         self.expanded = expanded;
@@ -853,7 +914,7 @@ impl<T, S: DeserializeOwned + Clone> RunStream<'_, T, S> {
             self.fail(error);
         }
     }
-    fn handle(&mut self, event: Event) {
+    fn handle(&mut self, event: Event, cursor: Option<String>) {
         // Pair each run's boundary events with each other and with the
         // request, even when optional ordering verification is disabled. Run
         // errors carry no IDs.
@@ -883,7 +944,7 @@ impl<T, S: DeserializeOwned + Clone> RunStream<'_, T, S> {
                             ));
                             return;
                         }
-                        if self.live && started.run_id == self.request_run_id {
+                        if self.live && Some(&started.run_id) == self.request_run_id.as_ref() {
                             self.fail(Error::protocol(
                                 "the requested run ID was started a second time",
                             ));
@@ -914,6 +975,13 @@ impl<T, S: DeserializeOwned + Clone> RunStream<'_, T, S> {
                     }
                 }
             }
+            Event::RunError(_) => {}
+            _ if !self.opened && self.request_run_id.is_none() => {
+                self.fail(Error::protocol(
+                    "a joined stream must begin with RUN_STARTED or RUN_ERROR",
+                ));
+                return;
+            }
             _ => {}
         }
         if let Some(verifier) = &mut self.verifier {
@@ -940,6 +1008,10 @@ impl<T, S: DeserializeOwned + Clone> RunStream<'_, T, S> {
         };
         match self.thread.apply_event(&event) {
             Ok(changed) => {
+                if self.reset_cursor || cursor.is_some() {
+                    self.thread.cursor = cursor.filter(|position| !position.is_empty());
+                    self.reset_cursor = false;
+                }
                 self.remark(&event, &changed);
                 if let Event::ToolCallStart(started) = &event {
                     if !same_replayed_call {
@@ -969,7 +1041,7 @@ impl<T, S: DeserializeOwned + Clone> RunStream<'_, T, S> {
     /// request's id: AG-UI 1.0, `basic/run-input`, "the requested run echoes
     /// this input's `runId`; a replayed run carries its own".
     fn open(&mut self, run_id: RunId) {
-        let place = if run_id == self.request_run_id {
+        let place = if Some(&run_id) == self.request_run_id.as_ref() {
             Place::Requested
         } else if self.live {
             Place::Later
@@ -1335,6 +1407,14 @@ impl<T: Transport, S: DeserializeOwned + Clone + Unpin> Stream for RunStream<'_,
                     });
                 }
                 this.events = Some(this.thread.agent.run_checked(input));
+            } else if !this.dispatched {
+                this.dispatched = true;
+                let connecting = this
+                    .thread
+                    .agent
+                    .transport()
+                    .connect(this.thread.thread_id.clone(), this.after.take());
+                this.events = Some(crate::client::agent::checked_stream(connecting));
             }
             match this
                 .events
@@ -1344,8 +1424,10 @@ impl<T: Transport, S: DeserializeOwned + Clone + Unpin> Stream for RunStream<'_,
                 .poll_next(cx)
             {
                 Poll::Pending => return Poll::Pending,
-                Poll::Ready(Some(Ok(Checked::Event(event)))) => this.ingest(event),
-                Poll::Ready(Some(Ok(Checked::Warning(warning)))) => this.warning(warning),
+                Poll::Ready(Some(Ok((Checked::Event(event), cursor)))) => {
+                    this.ingest(event, cursor)
+                }
+                Poll::Ready(Some(Ok((Checked::Warning(warning), _)))) => this.warning(warning),
                 // After RUN_FINISHED a broken connection truncates nothing:
                 // the run already ended, so the break is only reported. It
                 // still fails a request whose own run was yet to come.

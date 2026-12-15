@@ -68,8 +68,9 @@ pub enum Error {
     #[error("protocol violation: {0}")]
     Protocol(String),
 
-    /// An [`Applier`](crate::client::Applier) was handed a `*_CHUNK` or
-    /// `THINKING_*` event, which it applies only in their explicit form.
+    /// The transport cannot join a conversation, or an
+    /// [`Applier`](crate::client::Applier) was handed a `*_CHUNK` or
+    /// `THINKING_*` event, which it applies only in its explicit form.
     #[error("not supported by this client: {0}")]
     Unsupported(String),
 

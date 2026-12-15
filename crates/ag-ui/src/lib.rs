@@ -109,17 +109,17 @@
 //!   `default` rather than implied by `server` so `default-features = false`
 //!   can drop it.
 //! - `client` — the client runtime, transport-agnostic.
-//! - `http` — adds the reqwest-backed transport to `client`. What most
-//!   consumers want; leave it off for wasm or a custom transport.
+//! - `http` — adds the reqwest and tokio transport to `client` for starting
+//!   runs and joining conversations. Leave it off for wasm or a custom transport.
 //! - `axum` — mounts a hosted agent on an axum router. Implies `server` and
-//!   `sse`, and is the one feature that pulls in tokio.
+//!   `sse` and tokio.
 //!
 //! ```toml
 //! [dependencies]
 //! # host an agent behind axum
-//! ag-ui = { version = "0.5", features = ["axum"] }
+//! ag-ui = { version = "1", features = ["axum"] }
 //! # or consume one over HTTP
-//! ag-ui = { version = "0.5", features = ["http"] }
+//! ag-ui = { version = "1", features = ["http"] }
 //! ```
 //!
 //! [AG-UI protocol]: https://github.com/ag-ui-protocol/ag-ui
@@ -160,7 +160,6 @@ pub mod tool;
 
 mod serde_util;
 
-#[cfg(any(feature = "client", feature = "axum"))]
 mod protocol;
 
 // The protocol rules both runtimes enforce, each in one place: the order
@@ -209,15 +208,16 @@ pub use capabilities::SubAgentInfo;
 pub use context::Context;
 pub use error::{Error, Result};
 pub use event::{
-    ActivityDeltaEvent, ActivitySnapshotEvent, BaseEvent, CustomEvent, Event, EventType,
-    MessagesSnapshotEvent, RawEvent, ReasoningEncryptedValueEvent, ReasoningEncryptedValueSubtype,
-    ReasoningEndEvent, ReasoningMessageChunkEvent, ReasoningMessageContentEvent,
-    ReasoningMessageEndEvent, ReasoningMessageStartEvent, ReasoningRole, ReasoningStartEvent,
-    RunErrorEvent, RunFinishedEvent, RunStartedEvent, StateDeltaEvent, StateSnapshotEvent,
-    StepFinishedEvent, StepStartedEvent, SubagentErrorEvent, SubagentFinishedEvent,
-    SubagentOutcome, SubagentStartedEvent, TextMessageChunkEvent, TextMessageContentEvent,
-    TextMessageEndEvent, TextMessageRole, TextMessageStartEvent, ToolCallArgsEvent,
-    ToolCallChunkEvent, ToolCallEndEvent, ToolCallResultEvent, ToolCallStartEvent, ToolResultRole,
+    ActivityDeltaEvent, ActivitySnapshotEvent, BaseEvent, CustomEvent, Event, EventHeader,
+    EventKind, EventType, MessagesSnapshotEvent, RawEvent, ReasoningEncryptedValueEvent,
+    ReasoningEncryptedValueSubtype, ReasoningEndEvent, ReasoningMessageChunkEvent,
+    ReasoningMessageContentEvent, ReasoningMessageEndEvent, ReasoningMessageStartEvent,
+    ReasoningRole, ReasoningStartEvent, RunErrorEvent, RunFinishedEvent, RunStartedEvent,
+    StateDeltaEvent, StateSnapshotEvent, StepFinishedEvent, StepStartedEvent, SubagentErrorEvent,
+    SubagentFinishedEvent, SubagentOutcome, SubagentStartedEvent, TextMessageChunkEvent,
+    TextMessageContentEvent, TextMessageEndEvent, TextMessageRole, TextMessageStartEvent,
+    ToolCallArgsEvent, ToolCallChunkEvent, ToolCallEndEvent, ToolCallResultEvent,
+    ToolCallStartEvent, ToolResultRole,
 };
 // Still part of the protocol, so still re-exported; downstream users get the
 // deprecation warning at their use site, not here.

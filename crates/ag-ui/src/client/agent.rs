@@ -36,7 +36,7 @@ use crate::{
 use futures_util::TryStreamExt;
 use serde_json::Value;
 
-use crate::client::transport::{EventStream, Transport, TransportStream};
+use crate::client::transport::{EventStream, Transport, TransportFuture, TransportStream};
 
 use crate::client::error::{Error, Result};
 #[cfg(feature = "http")]
@@ -214,13 +214,17 @@ impl<T: Transport> RemoteAgent<T> {
         &self,
         input: RunAgentInput,
     ) -> crate::client::enforce::CheckedStream {
-        let connecting = self.transport.run(input);
-        Box::pin(
-            futures_util::stream::once(connecting)
-                .map_ok(TransportStream::into_checked)
-                .try_flatten(),
-        )
+        checked_stream(self.transport.run(input))
     }
+}
+
+/// A failed connection and a mid-stream failure reach the same reader.
+pub(crate) fn checked_stream(connecting: TransportFuture) -> crate::client::enforce::CheckedStream {
+    Box::pin(
+        futures_util::stream::once(connecting)
+            .map_ok(TransportStream::into_checked)
+            .try_flatten(),
+    )
 }
 
 /// Translates retired content, then applies the outgoing 1.0 schema before
@@ -322,6 +326,15 @@ pub struct HttpAgentBuilder {
 
 #[cfg(feature = "http")]
 impl HttpAgentBuilder {
+    /// Sets the GET endpoint for [`Thread::connect`](crate::client::Thread::connect)
+    /// and [`Thread::reconnect`](crate::client::Thread::reconnect).
+    /// See [`HttpTransportBuilder::connect_url`] for the query and headers.
+    #[must_use]
+    pub fn connect_url(mut self, url: impl AsRef<str>) -> Self {
+        self.transport = self.transport.connect_url(url);
+        self
+    }
+
     /// Adds a header to every request.
     #[must_use]
     pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {

@@ -556,3 +556,24 @@ async fn raw_sse_errors_release_the_body_even_with_the_result_stream_alive() {
     assert_eq!(Arc::strong_count(&live), 1);
     assert!(events.next().await.is_none());
 }
+
+#[tokio::test]
+async fn data_frames_preserve_cursor_changes_across_chunk_boundaries_and_eof() {
+    use ag_ui::client::transport::decode_raw_events_with_cursors;
+    let body =
+        "id: before\nid: last\ndata: 1\n\nid: bad\0id\ndata: 2\n\nid:\ndata: 3\n\nid: 끝\ndata: 4";
+    let chunks = futures_util::stream::iter(body.as_bytes().chunks(1).map(Ok::<_, std::io::Error>));
+    let ids: Vec<_> = decode_raw_events_with_cursors(chunks)
+        .map(|record| record.unwrap().1)
+        .collect()
+        .await;
+    assert_eq!(
+        ids,
+        [
+            Some("last".to_owned()),
+            None,
+            Some(String::new()),
+            Some("끝".to_owned())
+        ]
+    );
+}

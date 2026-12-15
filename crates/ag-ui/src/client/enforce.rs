@@ -17,7 +17,7 @@ use std::collections::{HashSet, VecDeque};
 use std::pin::Pin;
 
 use futures_core::Stream;
-use futures_util::StreamExt;
+use futures_util::{StreamExt, TryStreamExt};
 use serde_json::Value;
 
 use crate::client::error::{Error, Result};
@@ -30,13 +30,9 @@ pub(crate) enum Checked {
     Warning(String),
 }
 
-/// A boxed [`checked`] stream, `Send` where an `EventStream` is.
-#[cfg(not(target_family = "wasm"))]
-pub(crate) type CheckedStream = Pin<Box<dyn Stream<Item = Result<Checked>> + Send>>;
-
-/// A boxed [`checked`] stream, `Send` where an `EventStream` is.
-#[cfg(target_family = "wasm")]
-pub(crate) type CheckedStream = Pin<Box<dyn Stream<Item = Result<Checked>>>>;
+/// A checked item and its position. Warnings never carry a cursor.
+type Record = (Checked, Option<String>);
+pub(crate) type CheckedStream = crate::client::transport::CursorStream<Checked>;
 
 /// Decodes a wire event after removing material this version does not know,
 /// pushing a warning for each thing removed.
@@ -85,19 +81,19 @@ where
     S: Stream<Item = Result<Value>>,
     F: FnMut(String),
 {
-    unchecked(checked(raw), on_warning)
+    unchecked(checked(raw.map_ok(|value| (value, None))), on_warning)
 }
 
 /// Takes the warnings out of a checked stream, handing each to `on_warning`.
 pub(crate) fn unchecked<S, F>(checked: S, mut on_warning: F) -> impl Stream<Item = Result<Event>>
 where
-    S: Stream<Item = Result<Checked>>,
+    S: Stream<Item = Result<Record>>,
     F: FnMut(String),
 {
     checked.filter_map(move |item| {
         std::future::ready(match item {
-            Ok(Checked::Event(event)) => Some(Ok(event)),
-            Ok(Checked::Warning(warning)) => {
+            Ok((Checked::Event(event), _)) => Some(Ok(event)),
+            Ok((Checked::Warning(warning), _)) => {
                 on_warning(warning);
                 None
             }
@@ -113,9 +109,9 @@ pub(crate) const REMEMBERED: usize = 256;
 
 /// The boundary with its warnings in the stream, each ahead of the event it
 /// concerns and each text once per run. An error is the last item.
-pub(crate) fn checked<S>(raw: S) -> impl Stream<Item = Result<Checked>>
+pub(crate) fn checked<S>(raw: S) -> impl Stream<Item = Result<Record>>
 where
-    S: Stream<Item = Result<Value>>,
+    S: Stream<Item = Result<(Value, Option<String>)>>,
 {
     futures_util::stream::unfold(Boundary::new(raw), |mut boundary| async move {
         loop {
@@ -123,18 +119,18 @@ where
                 return Some((item, boundary));
             }
             let mut warnings = Vec::new();
-            if let Some(value) = boundary.ready.pop_front() {
+            if let Some((value, cursor)) = boundary.ready.pop_front() {
                 let decoded = decode(value, &mut warnings);
                 boundary.warn(warnings);
                 match decoded {
-                    Ok(Some(event)) => boundary.out.push_back(Ok(Checked::Event(event))),
+                    Ok(Some(event)) => boundary.out.push_back(Ok((Checked::Event(event), cursor))),
                     Ok(None) => {}
                     Err(error) => boundary.fail(error),
                 }
                 continue;
             }
             match boundary.raw.as_mut()?.next().await? {
-                Ok(value) => {
+                Ok((value, cursor)) => {
                     // A later run on the same stream reports its own warnings.
                     if value.get("type").and_then(Value::as_str) == Some("RUN_STARTED") {
                         boundary.delivered.clear();
@@ -142,7 +138,9 @@ where
                     let translated = boundary.legacy.translate(value, &mut warnings);
                     boundary.warn(warnings);
                     match translated {
-                        Ok(values) => boundary.ready.extend(values),
+                        Ok(values) => boundary
+                            .ready
+                            .extend(with_cursor(values.into_iter(), cursor)),
                         Err(error) => boundary.fail(error),
                     }
                 }
@@ -157,9 +155,9 @@ where
 /// wire path, so there is one translation: a `THINKING_*` event, and an event
 /// carrying a `binary` content part. A newer declared protocol version is
 /// still reported.
-pub(crate) fn typed<S>(events: S) -> impl Stream<Item = Result<Checked>>
+pub(crate) fn typed<S>(events: S) -> impl Stream<Item = Result<Record>>
 where
-    S: Stream<Item = Result<Event>>,
+    S: Stream<Item = Result<(Event, Option<String>)>>,
 {
     futures_util::stream::unfold(Boundary::new(events), |mut boundary| async move {
         loop {
@@ -167,10 +165,23 @@ where
                 return Some((item, boundary));
             }
             match boundary.raw.as_mut()?.next().await? {
-                Ok(event) => boundary.typed(event),
+                Ok((event, cursor)) => boundary.typed(event, cursor),
                 Err(error) => boundary.fail(error),
             }
         }
+    })
+}
+
+/// A retired wire event or a chunk can expand to several events. Only the last
+/// can acknowledge the whole frame. A dropped frame acknowledges nothing.
+pub(crate) fn with_cursor<T>(
+    values: impl ExactSizeIterator<Item = T>,
+    mut cursor: Option<String>,
+) -> impl Iterator<Item = (T, Option<String>)> {
+    let len = values.len();
+    values.enumerate().map(move |(i, value)| {
+        let position = if i + 1 == len { cursor.take() } else { None };
+        (value, position)
     })
 }
 
@@ -179,9 +190,9 @@ struct Boundary<S> {
     raw: Option<Pin<Box<S>>>,
     legacy: Legacy,
     /// Translated values waiting to be decoded.
-    ready: VecDeque<Value>,
+    ready: VecDeque<(Value, Option<String>)>,
     /// Items waiting to be handed on.
-    out: VecDeque<Result<Checked>>,
+    out: VecDeque<Result<Record>>,
     /// Warnings handed on in this run, up to [`REMEMBERED`] of them.
     delivered: HashSet<String>,
 }
@@ -199,7 +210,7 @@ impl<S> Boundary<S> {
 
     /// Hands on one typed event as it is, unless it is, or carries, something
     /// 1.0 retired.
-    fn typed(&mut self, event: Event) {
+    fn typed(&mut self, event: Event, cursor: Option<String>) {
         let mut warnings = Vec::new();
         if matches!(event, Event::RunStarted(_)) {
             // A later run on the same stream reports its own warnings.
@@ -209,7 +220,7 @@ impl<S> Boundary<S> {
         if !event.is_deprecated() && !carries_legacy_content(&event) {
             note_version(&event, &mut warnings);
             self.warn(warnings);
-            self.out.push_back(Ok(Checked::Event(event)));
+            self.out.push_back(Ok((Checked::Event(event), cursor)));
             return;
         }
         let translated = serde_json::to_value(&event)
@@ -224,9 +235,10 @@ impl<S> Boundary<S> {
             });
         self.warn(warnings);
         match translated {
-            Ok(events) => self
-                .out
-                .extend(events.into_iter().map(|event| Ok(Checked::Event(event)))),
+            Ok(events) => self.out.extend(
+                with_cursor(events.into_iter(), cursor)
+                    .map(|(event, cursor)| Ok((Checked::Event(event), cursor))),
+            ),
             Err(error) => self.fail(error),
         }
     }
@@ -241,7 +253,7 @@ impl<S> Boundary<S> {
             if self.delivered.len() < REMEMBERED {
                 self.delivered.insert(warning.clone());
             }
-            self.out.push_back(Ok(Checked::Warning(warning)));
+            self.out.push_back(Ok((Checked::Warning(warning), None)));
         }
     }
 

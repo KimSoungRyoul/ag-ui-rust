@@ -58,9 +58,8 @@
 //!
 //! 1. `RUN_STARTED` as the run sent it, without the input echo. A prelude
 //!    always begins with it.
-//! 2. `MESSAGES_SNAPSHOT`, when [`Prelude::messages`] was given the
-//!    conversation, and `STATE_SNAPSHOT`, when [`Prelude::state`] was given
-//!    the state. Neither is sent unless asked for.
+//! 2. `MESSAGES_SNAPSHOT` and `STATE_SNAPSHOT` from [`RunProgress::with_base`],
+//!    or the values supplied to [`Prelude::messages`] and [`Prelude::state`].
 //! 3. `SUBAGENT_STARTED` for each subagent that is active. A finished one is
 //!    restated, with the event that closed it, only when an active one names
 //!    it as its parent: a client rejects an announcement whose parent it
@@ -91,8 +90,8 @@
 //!
 //! Every restated event carries what the event it stands for carried: the
 //! `subagentRunId`, the timestamp, and the metadata of the start merged with
-//! that of the content events since, as a client merges them. `rawEvent` is
-//! left out.
+//! that of the content events since. A message snapshot resets that metadata
+//! along with the content. `rawEvent` is left out.
 //!
 //! # The prelude or the stored events, never both
 //!
@@ -102,23 +101,21 @@
 //! follow it, or the stored events from the first, and never the stored
 //! events after a prelude that already accounts for them.
 //!
-//! # The conversation is yours to supply
+//! # Reading a stored conversation
 //!
-//! A prelude restates what is open. What is closed — the earlier turns, the
-//! messages and reasoning messages this run has finished, the tool calls
-//! that ended and their results — is the conversation, and the server holds
-//! it: this module does not rebuild a message list from events. Give it to
-//! [`Prelude::messages`].
+//! If the server already stores the current conversation, use
+//! [`RunProgress::new`] and pass the values to [`Prelude::messages`] and
+//! [`Prelude::state`] when a client joins.
 //!
-//! A server that stores events and not messages folds them with the
-//! client's `Applier` (`ag_ui::client::apply::Applier`, behind the `client`
-//! feature), the one implementation of that fold:
+//! If it stores events, start with [`RunProgress::with_base`] at the last
+//! checkpoint. One replay now assembles the conversation, including state
+//! and activity patches, using the same code as the client. Only the
+//! `server` feature is needed.
 //!
 //! ```
-//! # #[cfg(feature = "client")] {
-//! use ag_ui::client::apply::Applier;
 //! use ag_ui::server::RunProgress;
-//! use ag_ui::{Event, Message, TextMessageRole, ToolCallStartEvent};
+//! use ag_ui::{Event, Message, PatchOperation, TextMessageRole, ToolCallStartEvent};
+//! use serde_json::json;
 //!
 //! // The request's history, and the run so far: the assistant said what it
 //! // would do, and is half way through the arguments of a search.
@@ -129,20 +126,14 @@
 //!     Event::text_message_start("msg-2", TextMessageRole::Assistant),
 //!     Event::text_message_content("msg-2", "Searching."),
 //!     Event::text_message_end("msg-2"),
+//!     Event::state_delta([PatchOperation::replace("/step", 2)]),
 //!     Event::ToolCallStart(call.clone()),
 //!     Event::tool_call_args("call-1", r#"{"to":"#),
 //! ];
 //!
-//! // The messages, as a client that read the run from the start holds them.
-//! let mut applier = Applier::new().with_messages(history.clone());
-//! let mut progress = RunProgress::new();
-//! progress.seed(&history);
-//! for event in &stored {
-//!     applier.apply(event)?;
-//!     progress.observe(event)?;
-//! }
-//!
-//! let prelude = progress.prelude().messages(applier.messages()).into_events();
+//! let mut progress = RunProgress::with_base(json!({"step": 1}), history);
+//! progress.replay(&stored)?;
+//! let prelude = progress.prelude().into_events();
 //!
 //! // The snapshot holds the call without its arguments, and the stream
 //! // restates them: nothing reaches the client twice.
@@ -150,16 +141,13 @@
 //! let Message::Assistant(assistant) = &snapshot.messages[1] else { unreachable!() };
 //! assert_eq!(assistant.content.as_deref(), Some("Searching."));
 //! assert_eq!(assistant.tool_calls.as_ref().unwrap()[0].function.arguments, "");
+//! assert_eq!(prelude[2], Event::state_snapshot(json!({"step": 2})));
 //! assert_eq!(
-//!     prelude[2..],
+//!     prelude[3..],
 //!     [Event::ToolCallStart(call), Event::tool_call_args("call-1", r#"{"to":"#)]
 //! );
-//! # }
-//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! # Ok::<(), ag_ui::server::VerificationError>(())
 //! ```
-//!
-//! An `Applier` applies the explicit form. A stream that carries `*_CHUNK`
-//! events goes through the client's `ChunkNormalizer` first.
 //!
 //! # What is open is taken out of the messages
 //!
@@ -203,38 +191,38 @@
 //!   reasoning messages through a snapshot that carries none, so a client
 //!   that holds part of an open reasoning message keeps that part, and the
 //!   restated content is added to it. Supply the reasoning messages in the
-//!   list when clients come back holding some. A list folded with the
-//!   `Applier` has them.
+//!   list when clients come back holding some. A list folded with
+//!   [`RunProgress::with_base`] has them.
 //! - **An entity a snapshot dropped, with no snapshot to drop it again.**
-//!   Without [`Prelude::messages`], and with [`Prelude::reopen_only`], it is
-//!   restated by its start alone, and a client holds it again from there,
-//!   with what the run sends next.
+//!   Replaying its start alone creates it again. In this case
+//!   [`RunProgress::can_reopen_only`] returns false. Use a full prelude
+//!   with the current messages so that the snapshot removes it again.
 //!
 //! # A client that holds the run up to a point
 //!
 //! [`Prelude::reopen_only`] is for a client whose position in the stream is
 //! known, such as one that reconnects naming the last event it received.
-//! Replay the stored events up to that point into a `RunProgress` and it
-//! gives each start alone, with no snapshot: the client holds what is open
-//! exactly as it stood there, and is sent the events it missed next.
+//! Replay the stored events through that point. Check
+//! [`RunProgress::can_reopen_only`] before omitting the snapshots. Then
+//! send the events the client missed.
 //!
 //! # What is not restated
 //!
-//! State, unless [`Prelude::state`] is given it: a `STATE_DELTA` that
-//! follows needs the state it patches. Activities, which are messages and
-//! belong in the list. A reasoning message that has ended inside a block
-//! that has not: it is closed, and so part of the conversation. A subagent
-//! that has finished, unless an active one descends from it: what it said
-//! is in the conversation under its id, and its announcement and outcome
-//! are not sent again.
+//! Without a base or explicit snapshots, the prelude omits state and
+//! completed messages, including activities. A following `STATE_DELTA`
+//! needs the state it patches. A closed reasoning message belongs in the
+//! conversation even when its reasoning block is still open. The prelude
+//! omits a finished subagent's announcement and outcome unless an active
+//! subagent descends from it.
 
 use std::collections::HashSet;
 
 use serde_json::Value;
 
+use crate::client::apply::Applier;
 use crate::event::BaseEvent;
 use crate::metadata::merge_metadata_into;
-use crate::server::error::VerificationError;
+use crate::server::error::{Rule, VerificationError};
 use crate::server::verify::Verifier;
 use crate::streams::Streams;
 use crate::{
@@ -250,13 +238,13 @@ use crate::{
 /// Feed it every event of the run in the order they are sent, with
 /// [`observe`](Self::observe) or [`replay`](Self::replay). It keeps no log:
 /// what it holds is what is open, the text each open thing has produced, and
-/// the ids the run has used.
+/// the ids the run has used. [`Self::with_base`] also keeps the current conversation.
 ///
 /// It is also the ordering check. With the `verify` feature, `observe`
 /// rejects what [`EventVerifier`](crate::server::verify) rejects and leaves
 /// the fold as it was, so one `RunProgress` can stand where a server that
-/// builds its own events has its verifier. Without the feature nothing is
-/// checked and the fold takes what it is given.
+/// builds its own events has its verifier. Without the feature ordering
+/// checks are disabled. A tracked conversation still checks its patches.
 ///
 /// A stream may carry several runs in sequence. The progress is then that
 /// of the run that is open, or of the last one when none is: a
@@ -282,13 +270,15 @@ pub struct RunProgress {
     /// Every subagent the run announced, in the order they started.
     subagents: Vec<Announced>,
     seen: Seen,
+    /// Only hosts that replay from a checkpoint need a materialized copy.
+    conversation: Option<Box<Applier>>,
 }
 
 /// Something a run has opened and not closed.
 ///
-/// `start` is the event that opened it, without its `rawEvent`, and with the
-/// metadata of the content events since merged into its own: what a client
-/// that read them holds on the entity.
+/// `start` re-opens the item without its `rawEvent`. It includes accumulated
+/// metadata since the last snapshot that replaced the item. A tool call
+/// follows the assistant message that carries it in that snapshot.
 ///
 /// Where there is a `chunked` flag, it says the entity was opened by a
 /// `*_CHUNK` event. Its `start` is then the start that chunk stood for, and
@@ -406,6 +396,34 @@ impl RunProgress {
         Self::default()
     }
 
+    /// Tracks state and messages starting at a checkpoint. Include existing
+    /// activities in `messages` so later deltas can patch them. Use an empty
+    /// object and an empty list when replay starts from an empty conversation.
+    ///
+    /// This also [seeds](Self::seed) the ordering check. Replay the events
+    /// after the checkpoint once, in wire order. [`Self::prelude`] includes
+    /// the resulting snapshots by default. [`Self::can_reopen_only`] says
+    /// when a returning client can skip them.
+    pub fn with_base(state: impl Into<Value>, messages: impl Into<Vec<Message>>) -> Self {
+        let messages = messages.into();
+        let mut progress = Self::new();
+        progress.seed(&messages);
+        progress.conversation = Some(Box::new(
+            Applier::new().with_state(state).with_messages(messages),
+        ));
+        progress
+    }
+
+    /// The current state when tracking a [base](Self::with_base).
+    pub fn state(&self) -> Option<&Value> {
+        self.conversation.as_ref().map(|view| view.state())
+    }
+
+    /// The current messages, including open items, when tracking a [base](Self::with_base).
+    pub fn messages(&self) -> Option<&[Message]> {
+        self.conversation.as_ref().map(|view| view.messages())
+    }
+
     /// Learns the conversation the run continues — the request's `messages`
     /// — before its first event.
     ///
@@ -423,10 +441,25 @@ impl RunProgress {
     ///
     /// # Errors
     ///
-    /// With the `verify` feature, the rule the event broke. A rejected event
-    /// was not sent, so it changes nothing here either.
+    /// With the `verify` feature, the ordering rule the event broke. With
+    /// [`Self::with_base`], [`Rule::InvalidPatch`] for a state or activity
+    /// delta that cannot be applied. A rejected event changes nothing.
     pub fn observe(&mut self, event: &Event) -> Result<(), VerificationError> {
+        // A state delta can also end a chunk stream. Check the patch before
+        // advancing that stream and commit it only after ordering accepts it.
+        let patch = match (self.conversation.as_mut(), event) {
+            (Some(view), Event::StateDelta(e)) => Some(view.prepare_state_delta(&e.delta)),
+            (Some(view), Event::ActivityDelta(e)) => Some(view.prepare_activity_delta(e)),
+            _ => None,
+        }
+        .transpose()
+        .map_err(|error| {
+            VerificationError::new(event.event_type(), Rule::InvalidPatch, error.to_string())
+        })?;
         self.verifier.observe(event)?;
+        if let Some(patch) = patch {
+            patch.commit();
+        }
         self.fold(event);
         Ok(())
     }
@@ -487,6 +520,16 @@ impl RunProgress {
         self.open.iter().map(|slot| &slot.entity)
     }
 
+    /// Whether a reader at this position can safely use [`Prelude::reopen_only`].
+    ///
+    /// A snapshot can remove a message or tool call while it is still open.
+    /// Its start alone would recreate it on reconnect. In that case send
+    /// the full prelude with the current messages, supplied automatically by
+    /// [`Self::with_base`] or explicitly through [`Prelude::messages`].
+    pub fn can_reopen_only(&self) -> bool {
+        !self.open.iter().any(|slot| slot.dropped)
+    }
+
     /// Starts the prelude for a client that joins the run where it now is.
     ///
     /// See the [module docs](self) for what it holds. It is empty for a run
@@ -539,6 +582,19 @@ impl RunProgress {
     /// Folds in one event of the explicit form. `chunked` says it is one a
     /// chunk stood for.
     fn record(&mut self, event: &Event, chunked: bool) {
+        if let Some(view) = &mut self.conversation {
+            match event {
+                // Patches were committed by observe. Terminal outcomes and
+                // retired events have no conversation content to apply.
+                Event::StateDelta(_) | Event::ActivityDelta(_) => {}
+                Event::RunFinished(_) | Event::RunError(_) => view.reset_streams(),
+                _ if event.is_deprecated() => {}
+                _ => {
+                    view.apply(event)
+                        .expect("explicit non-patch conversation event");
+                }
+            }
+        }
         match event {
             Event::RunStarted(e) => {
                 // The next run on the same stream. What the run before it
@@ -705,8 +761,8 @@ impl RunProgress {
             Event::SubagentFinished(e) => self.close_subagent(&e.subagent_run_id, event),
             Event::SubagentError(e) => self.close_subagent(&e.subagent_run_id, event),
 
-            // State, activity, raw, custom and encrypted-value events open
-            // and close nothing. A chunk arrives here as what it stood for.
+            // No open entity changes for state, activity, raw, custom or
+            // encrypted-value events. The optional conversation tracks them.
             _ => {}
         }
     }
@@ -728,16 +784,21 @@ impl RunProgress {
     /// entity no more and drops what it sends next: AG-UI 1.0
     /// (`basic/patterns/snapshots`), "a snapshot is not a merge". A
     /// reasoning message stays as it was through a snapshot that carries no
-    /// reasoning at all.
+    /// reasoning at all. Clear the accumulated metadata too, or the re-opened
+    /// start would write old keys over the snapshot.
     fn restated_by(&mut self, snapshot: &[Message]) {
         let carries = |id: &MessageId| snapshot.iter().any(|message| message.id() == id);
-        let carries_call = |id: &ToolCallId| {
-            snapshot.iter().any(|message| match message {
-                Message::Assistant(assistant) => {
-                    let mut calls = assistant.tool_calls.iter().flatten();
-                    calls.any(|call| &call.id == id)
-                }
-                _ => false,
+        let find_call = |id: &ToolCallId| {
+            snapshot.iter().rev().find_map(|message| {
+                let Message::Assistant(assistant) = message else {
+                    return None;
+                };
+                let call = assistant
+                    .tool_calls
+                    .as_ref()?
+                    .iter()
+                    .find(|call| &call.id == id)?;
+                Some((assistant, call))
             })
         };
         let declares_reasoning = snapshot
@@ -747,11 +808,21 @@ impl RunProgress {
             let carried = match &mut slot.entity {
                 OpenEntity::Message { start, content, .. } => {
                     content.clear();
+                    start.base.metadata = None;
                     carries(&start.message_id)
                 }
                 OpenEntity::ToolCall { start, args, .. } => {
                     args.clear();
-                    carries_call(&start.tool_call_id)
+                    start.base.metadata = None;
+                    // Re-opening on the old parent would create a second
+                    // call and split subsequent arguments across both.
+                    if let Some((parent, call)) = find_call(&start.tool_call_id) {
+                        start.parent_message_id = Some(parent.id.clone());
+                        start.tool_call_name.clone_from(&call.function.name);
+                        true
+                    } else {
+                        false
+                    }
                 }
                 OpenEntity::ReasoningMessage { start, content, .. } => {
                     let carried = carries(&start.message_id);
@@ -759,6 +830,7 @@ impl RunProgress {
                         continue;
                     }
                     content.clear();
+                    start.base.metadata = None;
                     carried
                 }
                 OpenEntity::ReasoningBlock { .. }
@@ -1051,8 +1123,8 @@ pub struct Prelude<'a> {
 }
 
 impl Prelude<'_> {
-    /// Carries the conversation as `MESSAGES_SNAPSHOT`, right after
-    /// `RUN_STARTED`.
+    /// Carries the conversation as `MESSAGES_SNAPSHOT`, overriding the
+    /// messages tracked by [`RunProgress::with_base`].
     ///
     /// `messages` is everything the thread holds that is complete: the
     /// earlier turns and what this run has finished. It may hold what is
@@ -1090,7 +1162,8 @@ impl Prelude<'_> {
         self
     }
 
-    /// Carries the state as `STATE_SNAPSHOT`, before anything is re-opened.
+    /// Carries the state as `STATE_SNAPSHOT`, overriding the state tracked
+    /// by [`RunProgress::with_base`].
     ///
     /// For a run that publishes state: the `STATE_DELTA`s that follow patch
     /// the state the client holds, and a client that joins holds none.
@@ -1101,14 +1174,13 @@ impl Prelude<'_> {
 
     /// Re-opens what is open without restating it, and sends no snapshot.
     ///
-    /// For a client known to hold each open entity exactly as it stands at
-    /// this point of the run: see [the module
-    /// docs](self#a-client-that-holds-the-run-up-to-a-point). A snapshot
-    /// would replace what that client holds, so the messages given to
-    /// [`messages`](Self::messages) are dropped; calling `messages`
-    /// afterwards goes back to restating.
+    /// Use this for a [client at this position](self#a-client-that-holds-the-run-up-to-a-point)
+    /// when [`RunProgress::can_reopen_only`] is true. It drops any supplied
+    /// [messages](Self::messages) and [state](Self::state). Calling
+    /// `messages` afterwards goes back to restating.
     pub fn reopen_only(mut self) -> Self {
         self.messages = None;
+        self.state = None;
         self.restate = false;
         self
     }
@@ -1124,6 +1196,10 @@ impl Prelude<'_> {
         } = self;
         let mut events = Vec::new();
         if let Some(started) = &progress.started {
+            // Delay copying the conversation until the snapshots are needed.
+            let base = progress.conversation.as_ref().filter(|_| restate);
+            let messages = messages.or_else(|| base.map(|view| view.messages().to_vec()));
+            let state = state.or_else(|| base.map(|view| view.state().clone()));
             let mut started = started.clone();
             started.input = input.map(|mut input| {
                 if restate {

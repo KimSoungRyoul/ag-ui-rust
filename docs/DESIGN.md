@@ -153,7 +153,7 @@ integration is then just an `impl Agent for …` in its own crate.
 ## Executor-agnostic below the web binding
 
 `core`, `server`, and `client` use `futures` primitives — notably `futures::channel::mpsc` for
-the emit path rather than `tokio::sync::mpsc`. tokio appears only in `ag_ui::axum`. This keeps
+the emit path rather than `tokio::sync::mpsc`. Only the `axum` and `http` features use tokio. This keeps
 wasm targets and non-tokio executors viable, and the CI wasm job enforces it.
 
 ## Synchronous emit, because Rust has no async Drop
