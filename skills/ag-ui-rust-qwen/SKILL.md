@@ -6,7 +6,7 @@ description: "Use when running ag-ui-rust against a real model on Qwen Cloud (Al
 # Qwen Cloud with ag-ui-rust
 
 Docs: <https://kimsoungryoul.github.io/ag-ui-rust/v1.0.0/start/>. This skill follows
-workspace version **1.0.0**. If the repository
+workspace version **1.0.0-alpha.4**. If the repository
 disagrees with it, the repository is right
 and the skill is stale — see `ag-ui-rust-update`.
 

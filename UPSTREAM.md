@@ -29,13 +29,13 @@ root = "sdks/community/rust"
 path = "crates/ag-ui/src"
 # The pull request head last reviewed, the git tree of `root/path` there, and
 # the git tree of `root` there.
-commit = "26c174d15f99cb8d3583288aebb46e6ecad7f8e7"
-tree = "6b9813f4d4e0ea88571b8d57dcf7718236c9cb82"
-root_tree = "8e0b0ff3bddf30308b30d32b2be2e2ff2c98280e"
+commit = "b3efd0ce644c5ef812fc7ecb0f4828bb7af53def"
+tree = "b8c22dad96dd60cc4743c0d564494faf8711bff7"
+root_tree = "1979d52a74985f82757486566959724b447a8142"
 # The local commit `tree` was compared with. Its `crates/ag-ui/src` was
 # byte-identical to the copy's.
-local_commit = "77061a66aba60e9d387aac77b65dcf2f87f7d03c"
-# Both workspaces declare 1.0.0. A reservation is only needed
+local_commit = "071aeada5add7921f44af58c79e774f1f233a138"
+# The upstream workspace declares 1.0.0. A reservation is only needed
 # when upstream plans to publish a future version first.
 declared_version = "1.0.0"
 reserved_version = ""
@@ -67,8 +67,9 @@ The conformance tests use the standalone vendored corpus or the monorepo's
 metadata, lockfiles, drift tooling and CI use their respective repository's
 paths. The monorepo's interoperability checks cover AG-UI only.
 
-This repository publishes 1.0.0. The release includes the state, stream, and
-conversation-merge fixes from [standalone PR #108](https://github.com/KimSoungRyoul/ag-ui-rust/pull/108).
-The upstream PR at the recorded sync point predates those fixes. A future
-monorepo publication needs an unpublished crate version and an upstream
-maintainer's approval.
+The upstream copy matches the [1.0.0 release](https://github.com/KimSoungRyoul/ag-ui-rust/releases/tag/v1.0.0),
+including the state, stream and conversation fixes from [PR #108](https://github.com/KimSoungRyoul/ag-ui-rust/pull/108).
+The standalone SDK adds request decoding, event header inspection and
+conversation replay in [PR #115](https://github.com/KimSoungRyoul/ag-ui-rust/pull/115).
+A future monorepo publication needs an unpublished crate version and an
+upstream maintainer's approval.

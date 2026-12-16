@@ -5,12 +5,14 @@ A Rust SDK for [AG-UI](https://docs.ag-ui.com) and
 This independent project maintains the Rust SDK proposed for inclusion in the
 AG-UI community SDKs in [PR #2778](https://github.com/ag-ui-protocol/ag-ui/pull/2778).
 
-SDK **1.0.0** supports the [AG-UI 1.0 wire specification](https://github.com/ag-ui-protocol/ag-ui/tree/main/spec/1.0).
-The crate versions follow Rust API SemVer. Compatible bug fixes bump the patch
-version, additive APIs bump the minor version, and breaking API changes bump the
-major version. Wire protocol support is documented separately.
+In **1.0.0-alpha.4**, `1.0.0` identifies the [AG-UI specification](https://github.com/ag-ui-protocol/ag-ui/tree/main/spec/1.0)
+and `alpha.4` identifies the Rust SDK release. Requests and `RUN_STARTED`
+events still declare `protocolVersion: "1.0"`.
 
-Start with the [English guide](https://kimsoungryoul.github.io/ag-ui-rust/v1.0.0/start/)
+For the new replay APIs, see [joining a stored stream](docs/protocol-boundary.md#joining-a-stored-stream)
+and the [end-to-end example](e2e/tests/join_stored_run.rs).
+
+For the stable release, start with the [English guide](https://kimsoungryoul.github.io/ag-ui-rust/v1.0.0/start/)
 or [한국어 가이드](https://kimsoungryoul.github.io/ag-ui-rust/ko/v1.0.0/start/).
 For applications upgrading from 0.5.0-alpha.3, see the [migration notes](docs/migration-0.5.md#changes-in-100).
 
@@ -32,21 +34,23 @@ For applications upgrading from 0.5.0-alpha.3, see the [migration notes](docs/mi
 The existing `ag-ui-core` and `ag-ui-client` community crates on crates.io
 are separate packages.
 
-### Released packages
+### Prerelease packages
 
-Install the packages from crates.io:
+Use the exact requirements below to install alpha.4. Cargo ranks the
+existing stable `1.0.0` above `1.0.0-alpha.4`, so omitting the leading
+`=` can select the stable release without the replay APIs.
 
 ```toml
 [dependencies]
-ag-ui = { version = "1.0.0", features = ["http"] }
-ag-ui-a2ui = "1.0.0"
+ag-ui = { version = "=1.0.0-alpha.4", features = ["http"] }
+ag-ui-a2ui = "=1.0.0-alpha.4"
 ```
 
 For a server, enable `axum` instead of `http`:
 
 ```toml
 [dependencies]
-ag-ui = { version = "1.0.0", features = ["axum"] }
+ag-ui = { version = "=1.0.0-alpha.4", features = ["axum"] }
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 ```
@@ -55,7 +59,7 @@ For a client:
 
 ```toml
 [dependencies]
-ag-ui = { version = "1.0.0", features = ["http"] }
+ag-ui = { version = "=1.0.0-alpha.4", features = ["http"] }
 futures-util = "0.3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```

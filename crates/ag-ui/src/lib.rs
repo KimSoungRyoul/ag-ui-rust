@@ -117,9 +117,9 @@
 //! ```toml
 //! [dependencies]
 //! # host an agent behind axum
-//! ag-ui = { version = "1", features = ["axum"] }
+//! ag-ui = { version = "=1.0.0-alpha.4", features = ["axum"] }
 //! # or consume one over HTTP
-//! ag-ui = { version = "1", features = ["http"] }
+//! ag-ui = { version = "=1.0.0-alpha.4", features = ["http"] }
 //! ```
 //!
 //! [AG-UI protocol]: https://github.com/ag-ui-protocol/ag-ui

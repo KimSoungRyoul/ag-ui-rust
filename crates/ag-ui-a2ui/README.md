@@ -4,11 +4,13 @@ Rust types and validation for A2UI `v0.9`, `v0.9.1`, and `1.0`, with an
 agent layer for catalog negotiation, prompts, model output and retries.
 The application supplies the model, transport and renderer.
 
-Install the crate and enable the features used by your application:
+For SDK alpha.4, pin the exact version below. If you also depend directly
+on `ag-ui`, use the same `=1.0.0-alpha.4` requirement for that crate.
+The A2UI wire versions are unchanged.
 
 ```toml
 [dependencies]
-ag-ui-a2ui = "1.0.0"
+ag-ui-a2ui = "=1.0.0-alpha.4"
 ```
 
 See the [1.0.0 A2UI guide](https://kimsoungryoul.github.io/ag-ui-rust/v1.0.0/a2ui/)
