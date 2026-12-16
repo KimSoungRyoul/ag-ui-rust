@@ -6,10 +6,17 @@ description: Choose the Rust SDK guide that matches your dependency version.
 Choose the guide that matches your `Cargo.lock`. You can switch versions from
 the dropdown in the header while staying on the same page.
 
+## 1.0.0-alpha.4 · SDK prerelease
+
+This release adds stored request decoding, event header inspection and
+[joining a conversation from a saved position](https://github.com/KimSoungRyoul/ag-ui-rust/blob/main/docs/protocol-boundary.md#joining-a-stored-stream).
+The prefix `1.0.0` identifies the AG-UI specification and `alpha.4` is the SDK
+version. Pin both crates with `=1.0.0-alpha.4` to select this prerelease.
+
 ## 1.0.0 · stable
 
 The [1.0.0 guide](/ag-ui-rust/v1.0.0/start/) covers AG-UI 1.0, detached
-runs and the A2UI companion crate. The SDK follows Rust API SemVer.
+runs and the A2UI companion crate.
 See the [migration notes](https://github.com/KimSoungRyoul/ag-ui-rust/blob/v1.0.0/docs/migration-0.5.md#changes-in-100)
 when moving from alpha.3.
 

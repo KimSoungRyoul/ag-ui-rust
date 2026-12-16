@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "ag-ui"
-version = "1.0.0"
+version = "1.0.0-alpha.4"
 dependencies = [
  "axum",
  "futures-channel",
@@ -33,7 +33,7 @@ dependencies = [
 
 [[package]]
 name = "ag-ui-a2ui"
-version = "1.0.0"
+version = "1.0.0-alpha.4"
 dependencies = [
  "ag-ui",
  "getrandom 0.3.4",
@@ -48,7 +48,7 @@ dependencies = [
 
 [[package]]
 name = "ag-ui-e2e"
-version = "1.0.0"
+version = "1.0.0-alpha.4"
 dependencies = [
  "ag-ui",
  "ag-ui-a2ui",
@@ -211,7 +211,7 @@ checksum = "b588b76d00fde79687d7646a9b5bdf3cc0f655e0bbd080335a95d7e96f3587da"
 
 [[package]]
 name = "board-watch"
-version = "1.0.0"
+version = "1.0.0-alpha.4"
 dependencies = [
  "ag-ui",
  "ag-ui-a2ui",
@@ -1545,7 +1545,7 @@ dependencies = [
 
 [[package]]
 name = "review-desk"
-version = "1.0.0"
+version = "1.0.0-alpha.4"
 dependencies = [
  "ag-ui",
  "ag-ui-a2ui",
@@ -2000,7 +2000,7 @@ dependencies = [
 
 [[package]]
 name = "task-board"
-version = "1.0.0"
+version = "1.0.0-alpha.4"
 dependencies = [
  "ag-ui",
  "ag-ui-a2ui",
@@ -2565,7 +2565,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "1.0.0"
+version = "1.0.0-alpha.4"
 dependencies = [
  "serde",
  "serde_json",

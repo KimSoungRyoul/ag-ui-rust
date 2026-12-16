@@ -11,22 +11,24 @@ This independent SDK provides protocol types, server emitters and client convers
 It is not affiliated with or endorsed by the AG-UI protocol organisation. The
 AG-UI 1.0 schema and event baseline are checked in CI.
 
-See the [1.0.0 guide](https://kimsoungryoul.github.io/ag-ui-rust/v1.0.0/start/)
-for the Rust API and the [migration notes](https://github.com/KimSoungRyoul/ag-ui-rust/blob/v1.0.0/docs/migration-0.5.md#changes-in-100)
-for changes since 0.5.0-alpha.3.
+SDK **alpha.4** targets AG-UI 1.0. Use the exact version below to get
+the [new replay APIs](#join-a-conversation-from-an-event-log). Cargo can
+otherwise select the existing stable release. The [1.0.0 guide](https://kimsoungryoul.github.io/ag-ui-rust/v1.0.0/start/)
+and [migration notes](https://github.com/KimSoungRyoul/ag-ui-rust/blob/v1.0.0/docs/migration-0.5.md#changes-in-100)
+cover the stable APIs.
 
 To host an agent behind axum:
 
 ```toml
 [dependencies]
-ag-ui = { version = "1.0.0", features = ["axum"] }
+ag-ui = { version = "=1.0.0-alpha.4", features = ["axum"] }
 ```
 
 To consume an agent over HTTP:
 
 ```toml
 [dependencies]
-ag-ui = { version = "1.0.0", features = ["http"] }
+ag-ui = { version = "=1.0.0-alpha.4", features = ["http"] }
 ```
 
 For local source development, clone the repository and use
@@ -130,8 +132,8 @@ parts when forwarding multimodal results. See the
 
 ## Join a conversation from an event log
 
-The following APIs are available in this checkout. A host can decode stored
-request bytes with `RunAgentInput::decode` and inspect a stored event's tag
+A host can decode stored request bytes with `RunAgentInput::decode`
+and inspect a stored event's tag
 and run ids with `EventHeader::decode`. Both work without feature flags.
 
 With `http`, configure a separate GET endpoint to join without starting a run.
@@ -162,7 +164,7 @@ On reconnect, the client also sends `Last-Event-ID`. Replay through that
 position. Send `prelude().reopen_only()` if `can_reopen_only()` is true,
 or the full prelude if a snapshot removed an open item. Then stream the
 events after that position.
-See the [host contract](https://github.com/KimSoungRyoul/ag-ui-rust/blob/main/docs/protocol-boundary.md#joining-a-stored-stream).
+See the [host contract](https://github.com/KimSoungRyoul/ag-ui-rust/blob/v1.0.0-alpha.4/docs/protocol-boundary.md#joining-a-stored-stream).
 
 ## Validate events from another runtime
 

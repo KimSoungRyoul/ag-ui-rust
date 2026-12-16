@@ -6,11 +6,17 @@ description: 사용하는 Rust SDK 버전에 맞는 가이드를 선택합니다
 애플리케이션의 `Cargo.lock`에 기록된 버전에 맞는 문서를 선택하세요. 헤더의
 드롭다운에서 버전을 바꾸면 현재 보고 있는 페이지에 그대로 머무릅니다.
 
+## 1.0.0-alpha.4 · SDK 프리릴리스
+
+저장된 요청을 해석하고 이벤트 헤더를 읽거나
+[마지막으로 적용한 이벤트부터 대화에 다시 연결](https://github.com/KimSoungRyoul/ag-ui-rust/blob/main/docs/protocol-boundary.md#joining-a-stored-stream)할 수 있습니다.
+앞의 `1.0.0`은 AG-UI 규격 버전이고 `alpha.4`는 SDK 버전입니다.
+이 프리릴리스를 사용하려면 두 크레이트의 버전을 `=1.0.0-alpha.4`로 고정하세요.
+
 ## 1.0.0 · 안정 버전
 
 [1.0.0 가이드](/ag-ui-rust/ko/v1.0.0/start/)는 AG-UI 1.0, 클라이언트 연결과
-독립적으로 실행할 수 있는 run, A2UI companion crate를 다룹니다. SDK 버전은
-Rust API의 SemVer를 따릅니다. alpha.3에서 업그레이드할 때는
+독립적으로 실행할 수 있는 run, A2UI companion crate를 다룹니다. alpha.3에서 업그레이드할 때는
 [마이그레이션 문서](https://github.com/KimSoungRyoul/ag-ui-rust/blob/v1.0.0/docs/migration-0.5.md#changes-in-100)를 참고하세요.
 
 ## 0.5.0-alpha.3 · 이전 프리릴리스

@@ -6,7 +6,7 @@ description: "MUST USE when writing Rust against ag-ui-rust to host an agent —
 # Serving an AG-UI agent in Rust
 
 Docs: <https://kimsoungryoul.github.io/ag-ui-rust/v1.0.0/start/> · this skill is written against
-workspace version **1.0.0**. If the API here disagrees with the compiler, the compiler is
+workspace version **1.0.0-alpha.4**. If the API here disagrees with the compiler, the compiler is
 right and the skill is stale — see `ag-ui-rust-update`.
 
 ## Adding the crates
@@ -17,7 +17,7 @@ feature; `axum` implies `server`:
 
 ```toml
 [dependencies]
-ag-ui = { version = "1.0.0", features = ["axum"] }
+ag-ui = { version = "=1.0.0-alpha.4", features = ["axum"] }
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 ```
